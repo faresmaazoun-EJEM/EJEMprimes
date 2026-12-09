@@ -269,3 +269,10 @@ test('récap : numéros Odoo, prêt accordé en +, remboursement en −', () => 
   assert.ok(recap.includes('99999999-01') && recap.includes('00000000') && recap.includes('+250,000'));
   assert.ok(fiche.includes('+300,000') && fiche.includes('−50,000') && fiche.includes('99999999-01'));
 });
+
+test('fiche salarié : congés du mois toujours affichés, même à 0', () => {
+  const { D } = demarrer();
+  D('creerMois', { mois: '2026-11' });
+  const fiche = Buffer.from(D('pdf', { rapport: 'fiches', mois: '2026-11', salarie_ids: ['101'] }).base64, 'base64').toString();
+  assert.ok(fiche.includes('Congés consommés dans le mois'));
+});

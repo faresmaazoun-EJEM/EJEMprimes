@@ -72,7 +72,7 @@ function pdfRecap_(q) {
   return { titre: 'Récap primes – comptable', sous: m.libelle + ' · ' + m.statut, corps: corps, fichier: m.libelle };
 }
 
-/* Fiche salarié du mois : détail, évaluations, récap ; lignes à 0 masquées sauf le net ; pas de commission. */
+/* Fiche salarié du mois : détail, évaluations, récap ; lignes à 0 masquées sauf le net et les congés ; pas de commission. */
 function pdfFiches_(q) {
   var m = moisOuvrir_({ mois: q.mois, profil: 'Direction' });
   if (!m.existe) throw new Error('Ce mois n\'existe pas encore');
@@ -93,7 +93,7 @@ function pdfFiches_(q) {
     var rec = [['Jours de prime', fj(l.jours_prime)]];
     if (num(l.malus)) rec.push(['Malus', fj(l.malus)]);
     rec.push(['Net jours de prime', fj(l.net)]);
-    if (num(l.conges)) rec.push(['Congés pris dans le mois', fj(l.conges)]);
+    rec.push(['Congés consommés dans le mois', fj(l.conges)]); // toujours affiché, même à 0
     var solde = soldes[l.salarie_id];
     if (solde !== undefined && solde !== null && String(solde) !== '' && num(solde)) rec.push(['Solde de congés (au jour d\'impression)', String(solde).replace('.', ',')]);
     if (num(l.prime_brute)) rec.push(['Prime brute (TND)', ft(l.prime_brute)]);
