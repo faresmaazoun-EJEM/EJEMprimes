@@ -39,9 +39,11 @@ function parAnciennete_(sal) {
 
 /* ---------- Accueil ---------- */
 
+function horsOdoo_(id) { return /^M/.test(String(id)); }
+
 function accueil_(q) {
   var types = table_('Types').filter(function (t) { return t.actif === 'oui'; }).sort(function (a, b) { return num(a.ordre) - num(b.ordre); });
-  var sal = table_('Salaries').filter(function (s) { return s.actif === 'oui'; }).sort(function (a, b) { return a.nom.localeCompare(b.nom); })
+  var sal = table_('Salaries').filter(function (s) { return s.actif === 'oui' && !horsOdoo_(s.id); }).sort(function (a, b) { return a.nom.localeCompare(b.nom); })
     .map(function (s) { return { id: s.id, nom: s.nom, depot: s.departement_id === String(params_().departement_depot) }; });
   return { profil: q.profil, types: types, salaries: sal, aujourdhui: aujourdhui_(), mois: moisListe_().mois };
 }
@@ -187,7 +189,8 @@ function moisOuvrir_(q) {
   if (!info) return { mois: mois, libelle: libelleMois(mois), existe: false };
   var sal = salariesParId_(), gm = groupesMalus_(), direction = q.profil === 'Direction';
   var evals = typesEvaluation_(false).map(function (t) { return { id: t.id, nom: t.nom, groupe: t.groupe || t.nom, min: t.min, max: t.max, pas: t.pas, categorie: t.categorie }; });
-  var lignes = table_('LignesMois').filter(function (l) { return l.mois === mois; }).sort(parAnciennete_(sal));
+  // Salariés hors Odoo (id « M… ») : seulement sur le récap de la Direction, jamais dans les écrans de saisie.
+  var lignes = table_('LignesMois').filter(function (l) { return l.mois === mois && (direction || !horsOdoo_(l.salarie_id)); }).sort(parAnciennete_(sal));
   var prets = direction ? table_('Prets') : [], rbs = direction ? table_('Remboursements') : [];
   var rep = {
     mois: mois, libelle: libelleMois(mois), existe: true, statut: info.statut, odoo_le: info.odoo_le,

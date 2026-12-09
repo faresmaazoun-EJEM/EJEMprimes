@@ -661,7 +661,7 @@
           <label>Poste<input id="mp" value="${esc(man.poste || '')}" placeholder="Facultatif"></label>
           <label>Date d'embauche<input type="date" id="md" value="${esc(man.date_embauche || '')}"></label>
           <label class="coche"><input type="checkbox" id="ma" ${man.actif !== 'non' ? 'checked' : ''}><span>Actif</span></label>
-          <p class="mut petit large">Pour une personne qui n'est pas dans Odoo. Ses congés ne viennent pas d'Odoo : vous les notez à la main dans la remarque si besoin.</p>
+          <p class="mut petit large">Pour une personne qui n'est pas dans Odoo. Elle apparaît seulement sur votre fiche du mois et le récap comptable (montant, remarque), jamais dans le journal ni chez Houda.</p>
           <div class="large actions"><button class="btn2" id="mx">Annuler</button><button class="btn" id="mk">Enregistrer</button></div></div></div>` : '';
         const ap = apercu ? `<div class="carte"><div class="carte-tete"><h2>Import depuis Odoo : aperçu</h2></div>
           ${!apercu.nouveaux.length && !apercu.changes.length ? '<p>Rien de nouveau : la liste est déjà à jour.</p>' : ''}

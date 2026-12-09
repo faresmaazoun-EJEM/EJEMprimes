@@ -234,3 +234,13 @@ test('salarié hors Odoo : ajout manuel, pas de doublon, inclus dans le mois', (
   assert.ok(D('mois', { mois: '2026-11' }).lignes.some((l) => l.salarie_id === s.id));
   assert.equal(D('testerOdoo').erreur, undefined);
 });
+
+test('salarié hors Odoo : visible seulement sur le récap Direction', () => {
+  const { g, D, S } = demarrer();
+  D('enregistrerSalarie', { salarie: { nom: 'Personne Hors', actif: 'oui' } });
+  const id = g.table_('Salaries').find((x) => x.nom === 'Personne Hors').id;
+  D('creerMois', { mois: '2026-11' });
+  assert.ok(D('mois', { mois: '2026-11' }).lignes.some((l) => l.salarie_id === id));
+  assert.ok(!S('mois', { mois: '2026-11' }).lignes.some((l) => l.salarie_id === id));
+  assert.ok(!S('accueil').salaries.some((s) => s.id === id));
+});
