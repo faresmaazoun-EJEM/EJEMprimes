@@ -64,11 +64,11 @@ function pdfJournal_(q) {
 function pdfRecap_(q) {
   var m = moisOuvrir_({ mois: q.mois, profil: 'Direction' });
   if (!m.existe) throw new Error('Ce mois n\'existe pas encore');
-  var lignes = m.lignes.map(function (l) { return [l.nom, fj(l.jours_prime), fj(l.malus), fj(l.net), fj(l.conges), ft(l.prime_brute), ft(l.remb_total), l.remarque]; });
+  var lignes = m.lignes.map(function (l) { return [l.nom, fj(l.net), fj(l.conges), ft(l.prime_brute), ft(l.remb_total), l.remarque]; });
   var s = function (k) { return m.lignes.reduce(function (a, l) { return a + num(l[k]); }, 0); };
-  var corps = tab_([['Salarié'], ['Jours de prime', 'n'], ['Malus', 'n'], ['Net jours', 'n'], ['Congés', 'n'], ['Prime brute TND', 'n'], ['Remb. prêt TND', 'n'], ['Remarque']],
-    lignes, ['Total', fj(s('jours_prime')), fj(s('malus')), fj(s('net')), fj(s('conges')), ft(s('prime_brute')), ft(s('remb_total')), '']);
-  corps += '<p class="note">Net jours = jours de prime − malus. Remboursement de prêt à retenir sur la paie du mois. Salariés triés par ancienneté.</p>';
+  var corps = tab_([['Salarié'], ['Jours de prime', 'n'], ['Congés', 'n'], ['Prime brute TND', 'n'], ['Remb. prêt TND', 'n'], ['Remarque']],
+    lignes, ['Total', fj(s('net')), fj(s('conges')), ft(s('prime_brute')), ft(s('remb_total')), '']);
+  corps += '<p class="note">Jours de prime nets (malus déduits). Remboursement de prêt à retenir sur la paie du mois. Salariés triés par ancienneté.</p>';
   return { titre: 'Récap primes – comptable', sous: m.libelle + ' · ' + m.statut, corps: corps, fichier: m.libelle };
 }
 

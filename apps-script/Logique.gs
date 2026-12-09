@@ -69,7 +69,8 @@ function totauxLigne(l, groupesMalus) {
   prime += num(l.ajust_jours);
   return {
     jours_prime: r2(prime), malus: r2(malus), net: r2(prime + malus),
-    prime_brute: r3(num(l.commission) + num(l.montant_adj))
+    // Prime brute saisie à la main par la Direction (la commission Odoo reste indicative).
+    prime_brute: r3(num(l.montant_adj))
   };
 }
 

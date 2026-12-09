@@ -187,7 +187,7 @@ function aDesSaisies_(l) {
 function moisOuvrir_(q) {
   var mois = exigerMois_(q.mois), info = moisInfo_(mois);
   if (!info) return { mois: mois, libelle: libelleMois(mois), existe: false };
-  var sal = salariesParId_(), gm = groupesMalus_(), direction = q.profil === 'Direction';
+  var sal = salariesParId_(), gm = groupesMalus_(), direction = q.profil === 'Direction', depot = String(params_().departement_depot || '');
   var evals = typesEvaluation_(false).map(function (t) { return { id: t.id, nom: t.nom, groupe: t.groupe || t.nom, min: t.min, max: t.max, pas: t.pas, categorie: t.categorie }; });
   // Salariés hors Odoo (id « M… ») : seulement sur le récap de la Direction, jamais dans les écrans de saisie.
   var lignes = table_('LignesMois').filter(function (l) { return l.mois === mois && (direction || !horsOdoo_(l.salarie_id)); }).sort(parAnciennete_(sal));
@@ -198,7 +198,7 @@ function moisOuvrir_(q) {
     lignes: lignes.map(function (l) {
       var x = { auto: JSON.parse(l.auto || '{}'), evals: JSON.parse(l.evals || '{}'), ajust_jours: l.ajust_jours, commission: l.commission, montant_adj: l.montant_adj };
       var t = totauxLigne(x, gm), s = sal[l.salarie_id] || {};
-      var o = { salarie_id: l.salarie_id, nom: s.nom || '?', auto: x.auto, evals: x.evals, conges: num(l.conges) };
+      var o = { salarie_id: l.salarie_id, nom: s.nom || '?', auto: x.auto, evals: x.evals, conges: num(l.conges), depot: s.departement_id === depot && depot !== '' };
       if (!direction) return o;
       o.ajust_jours = num(l.ajust_jours); o.jours_prime = t.jours_prime; o.malus = t.malus; o.net = t.net;
       o.commission = num(l.commission); o.montant_adj = num(l.montant_adj); o.prime_brute = t.prime_brute; o.remarque = l.remarque;
@@ -558,6 +558,8 @@ function salarieEnregistrer_(q) {
     user_id: '', exclu: ancien ? ancien.exclu : 'non', maj: new Date().toISOString() };
   ecrire_('Salaries', tous.filter(function (x) { return x.id !== o.id; }).concat([o]));
   journal_(q.profil, ancien ? 'Salarié hors Odoo modifié' : 'Salarié hors Odoo ajouté', o.nom);
+  // Ajouté tout de suite aux mois en brouillon : il apparaît au récap sans autre manipulation.
+  table_('Mois').filter(function (m) { return m.statut !== 'Validé'; }).forEach(function (m) { moisCalculer_({ mois: m.mois, profil: q.profil, silencieux: true }); });
   return salariesLister_();
 }
 

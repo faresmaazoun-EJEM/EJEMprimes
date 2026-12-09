@@ -309,14 +309,14 @@
 
   /* ---------- E4 / E5 Mois (vue Saisie ou Direction) ---------- */
 
-  const M = { mois: null, detail: false, sel: new Set(), modifie: false };
+  const M = { mois: null, sel: new Set(), modifie: false };
   /** Totaux d'une ligne, recalculés à l'écran pendant la saisie (le serveur refait le calcul à l'enregistrement). */
   function totaux(l, gm) {
     let prime = 0, malus = 0;
     Object.keys(l.auto || {}).forEach((g) => { if (gm.includes(g)) malus += Number(l.auto[g]) || 0; else prime += Number(l.auto[g]) || 0; });
     Object.keys(l.evals || {}).forEach((k) => { prime += nb(l.evals[k]) || 0; });
     prime += nb(l.ajust_jours) || 0;
-    return { jours_prime: r2(prime), malus: r2(malus), net: r2(prime + malus), prime_brute: r3((Number(l.commission) || 0) + (nb(l.montant_adj) || 0)) };
+    return { jours_prime: r2(prime), malus: r2(malus), net: r2(prime + malus), prime_brute: r3(nb(l.montant_adj) || 0) };
   }
 
   ECRANS.mois = async function (m) {
@@ -341,20 +341,20 @@
       return;
     }
     const brouillon = d.statut !== 'Validé', dir = D(), gm = d.groupesMalus;
-    const ev = d.evaluations, detail = !dir || M.detail;
+    const ev = d.evaluations, detail = true;
     const cols = [];
     if (dir) cols.push(['sel', '<input type="checkbox" id="tous" aria-label="Tout cocher">']);
     cols.push(['nom', 'Salarié']);
     if (detail) { d.groupes.forEach((g) => cols.push(['g', esc(g), 'n'])); ev.forEach((t) => cols.push(['e', `<span title="${esc(t.nom)}">${esc(t.groupe || t.nom)}</span>`, 'n saisie'])); }
     if (dir) {
-      cols.push(['', 'Ajust. j', 'n saisie'], ['', 'Jours prime', 'n'], ['', 'Malus', 'n'], ['', 'Net j', 'n fort'], ['', 'Congés', 'n'],
-        ['', 'Commission <small>(indicatif)</small>', 'n indic'], ['', 'Montant ±', 'n saisie'], ['', 'Prime brute', 'n fort'], ['', 'Remb. prêt', 'n saisie'], ['', 'Remarque', 'saisie']);
+      cols.push(['', 'Ajust. j', 'n saisie'], ['', 'Net j', 'n fort'], ['', 'Congés', 'n'],
+        ['', 'Commission <small>(indicatif)</small>', 'n indic'], ['', 'Prime brute', 'n saisie'], ['', 'Remb. prêt', 'n saisie'], ['', 'Remarque', 'saisie']);
     } else cols.push(['', 'Congés', 'n']);
     const dis = brouillon ? '' : 'disabled';
     const lignes = d.lignes.map((l, i) => {
       const c = [];
       if (dir) c.push(`<td class="sel"><input type="checkbox" data-sel="${esc(l.salarie_id)}" ${M.sel.has(l.salarie_id) ? 'checked' : ''} aria-label="Choisir ${esc(l.nom)}"></td>`);
-      c.push(`<td class="fige">${esc(l.nom)}</td>`);
+      c.push(`<td class="fige ${l.depot ? '' : 'autre'}">${esc(l.nom)}</td>`);
       if (detail) {
         d.groupes.forEach((g) => c.push(`<td class="n ${gm.includes(g) && l.auto[g] ? 'neg' : ''}">${vide(l.auto[g])}</td>`));
         ev.forEach((t) => c.push(`<td class="n"><input class="num" data-ev="${i}" data-t="${esc(t.id)}" value="${esc(champ(l.evals[t.id]))}" inputmode="decimal" aria-label="${esc(t.nom)} ${esc(l.nom)}" ${dis}></td>`));
@@ -364,11 +364,10 @@
         const rb = (l.remboursements || []).map((r, k) => `<div class="rb"><small class="mut">Solde du prêt <b>${ft(r.reste_avant)}</b></small>
             <input class="num" data-rbm="${i}:${k}" value="${esc(champ(r.montant))}" placeholder="0" inputmode="decimal" ${dis} aria-label="Montant retenu sur le prêt de ${esc(l.nom)} (solde ${ft(r.reste_avant)} TND)"></div>`).join('');
         c.push(`<td class="n"><input class="num" data-aj="${i}" value="${esc(champ(l.ajust_jours))}" inputmode="decimal" ${dis} aria-label="Ajustement jours ${esc(l.nom)}"></td>`,
-          `<td class="n" data-c="jp${i}">${fj(t.jours_prime)}</td>`, `<td class="n ${t.malus ? 'neg' : ''}" data-c="ma${i}">${t.malus ? fj(t.malus) : '<span class="zero">–</span>'}</td>`,
           `<td class="n fort" data-c="ne${i}">${fj(t.net)}</td>`, `<td class="n">${vide(l.conges)}</td>`,
           `<td class="n indic">${l.commission ? ft(l.commission) : '<span class="zero">–</span>'}</td>`,
-          `<td class="n"><input class="num large" data-mt="${i}" value="${esc(champ(l.montant_adj))}" inputmode="decimal" ${dis} aria-label="Montant ${esc(l.nom)}"></td>`,
-          `<td class="n fort" data-c="pb${i}">${ft(t.prime_brute)}</td>`, `<td class="rbc">${rb || '<span class="zero">–</span>'}</td>`,
+          `<td class="n"><input class="num large" data-mt="${i}" value="${esc(champ(l.montant_adj))}" inputmode="decimal" ${dis} aria-label="Prime brute ${esc(l.nom)}"></td>`,
+          `<td class="rbc">${rb || '<span class="zero">–</span>'}</td>`,
           `<td><input class="txt" data-rq="${i}" value="${esc(l.remarque || '')}" ${dis} aria-label="Remarque ${esc(l.nom)}"></td>`);
       } else c.push(`<td class="n">${vide(l.conges)}</td>`);
       return `<tr>${c.join('')}</tr>`;
@@ -378,8 +377,8 @@
       const cells = Array(n).fill('<td></td>');
       cells[dir ? 1 : 0] = '<td class="fige">Total</td>';
       cells[iNet] = `<td class="n fort" data-c="tne">${fj(d.totaux.net)}</td>`;
-      cells[iNet + 4] = `<td class="n fort" data-c="tpb">${ft(d.totaux.prime_brute)}</td>`;
-      cells[iNet + 5] = `<td class="n fort" data-c="trb">${ft(d.totaux.remb)}</td>`;
+      cells[iNet + 3] = `<td class="n fort" data-c="tpb">${ft(d.totaux.prime_brute)}</td>`;
+      cells[iNet + 4] = `<td class="n fort" data-c="trb">${ft(d.totaux.remb)}</td>`;
       return `<tfoot><tr>${cells.join('')}</tr></tfoot>`;
     })() : '';
     const odoo = d.odoo_le ? 'Congés' + (dir ? ' et commissions' : '') + ' repris d\'Odoo le ' + dateHeure(d.odoo_le) : 'Congés' + (dir ? ' et commissions' : '') + ' pas encore repris d\'Odoo';
@@ -394,13 +393,13 @@
     cadre(d.libelle, actions,
       `${choix}
       <div class="info-ligne">${pastille(d.statut)}<span class="mut">${esc(odoo)}</span>
-        ${dir ? `<label class="coche"><input type="checkbox" id="det" ${M.detail ? 'checked' : ''}><span>Afficher le détail des jours</span></label>` : ''}</div>
+        <span class="legende"><span class="autre">■</span> hors dépôt (bureau, showroom…)</span></div>
       ${!brouillon ? '<div class="bandeau">Mois validé : tout est verrouillé. Seule la Direction peut le remettre en brouillon.</div>' : ''}
-      ${d.lignes.length ? `<div class="carte flush"><div class="defile"><table class="tab mois">
+      ${d.lignes.length ? `<div class="carte flush"><div class="defile"><table class="tab mois ${dir ? 'dir' : ''}">
         <thead><tr>${cols.map((c) => `<th class="${c[0] === 'nom' ? 'fige' : ''} ${c[2] || ''}">${c[1]}</th>`).join('')}</tr></thead>
         <tbody>${lignes}</tbody>${pied}</table></div></div>`
         : '<div class="vide"><b>Aucun salarié dans ce mois</b><span>Importez les salariés depuis Odoo (Paramètres), puis « Calculer le mois ».</span></div>'}
-      ${dir ? '<p class="mut petit">Prime brute = commission (indicative, jamais sur le récap ni la fiche salarié) + ou − le montant fixé. Les fiches PDF portent sur les salariés cochés, ou tous si aucun n\'est coché.</p>' : ''}`,
+      ${dir ? '<p class="mut petit">La commission est indicative ; la prime brute se saisit à la main. Les fiches PDF portent sur les salariés cochés, ou tous si aucun n\'est coché.</p>' : ''}`,
       d.lignes.length + ' salariés');
     lier();
     const marquer = () => { M.modifie = true; };
@@ -412,11 +411,10 @@
     $$('[data-rbm]').forEach((x) => { x.oninput = () => { const [i, k] = x.dataset.rbm.split(':'); const r = d.lignes[i].remboursements[k]; r.montant = x.value; r.applique = nb(x.value) > 0; marquer(); maj(+i); }; });
     $$('[data-sel]').forEach((x) => { x.onchange = () => { x.checked ? M.sel.add(x.dataset.sel) : M.sel.delete(x.dataset.sel); }; });
     if ($('#tous')) $('#tous').onchange = (e) => { $$('[data-sel]').forEach((x) => { x.checked = e.target.checked; x.onchange(); }); };
-    if ($('#det')) $('#det').onchange = (e) => { M.detail = e.target.checked; dessinerMois(liste, d); };
     function maj(i) {
       if (!dir) return;
       const l = d.lignes[i], t = totaux(l, gm), set = (k, v) => { const c = $(`[data-c="${k}"]`); if (c) c.innerHTML = v; };
-      set('jp' + i, fj(t.jours_prime)); set('ma' + i, t.malus ? fj(t.malus) : '<span class="zero">–</span>'); set('ne' + i, fj(t.net)); set('pb' + i, ft(t.prime_brute));
+      set('ne' + i, fj(t.net));
       const tt = d.lignes.map((x) => totaux(x, gm));
       set('tne', fj(r2(tt.reduce((a, x) => a + x.net, 0)))); set('tpb', ft(r3(tt.reduce((a, x) => a + x.prime_brute, 0))));
       set('trb', ft(r3(d.lignes.reduce((a, x) => a + (x.remboursements || []).filter((r) => r.applique).reduce((b, r) => b + (nb(r.montant) || 0), 0), 0))));

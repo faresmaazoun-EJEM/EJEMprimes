@@ -66,7 +66,7 @@ test('droits : le profil Saisie ne reçoit jamais de montant, de commission ni d
   D('enregistrerDirection', { mois: '2026-11', lignes: [{ salarie_id: charlie, ajust_jours: '0', montant_adj: '-12,5', remarque: '' }] });
   const vueD = D('mois', { mois: '2026-11' }).lignes.find((l) => l.salarie_id === charlie);
   assert.equal(vueD.commission, 412.5);
-  assert.equal(vueD.prime_brute, 400);
+  assert.equal(vueD.prime_brute, -12.5, 'prime brute = montant saisi');
   const vueS = S('mois', { mois: '2026-11' });
   const texte = JSON.stringify(vueS);
   ['commission', 'montant', 'prime_brute', 'remboursements', 'remb', '412', 'totaux'].forEach((k) => assert.equal(texte.includes(k), false, 'fuite : ' + k));
@@ -186,7 +186,7 @@ test('PDF : logo sur chaque rapport, jamais de commission sur le récap ni la fi
   rapports.forEach((q) => assert.match(html(q), new RegExp('data:image/png;base64,' + g.LOGO_PNG_B64.slice(0, 40).replace(/[+/]/g, '\\$&')), JSON.stringify(q)));
   const recap = html({ rapport: 'recap', mois: '2026-11' }), fiche = html({ rapport: 'fiches', mois: '2026-11', salarie_ids: ['103'] });
   [recap, fiche].forEach((h) => { assert.equal(/ommission/.test(h), false); assert.equal(h.includes('412,5'), false); });
-  assert.ok(recap.includes('500,000'), 'prime brute = commission + montant');
+  assert.ok(!recap.includes('Malus'), 'récap en jours nets seulement');
   assert.ok(fiche.includes('Container fictif'));
   assert.match(D('pdf', { rapport: 'inconnu' }).erreur, /inconnu/);
 });
@@ -243,4 +243,15 @@ test('salarié hors Odoo : visible seulement sur le récap Direction', () => {
   assert.ok(D('mois', { mois: '2026-11' }).lignes.some((l) => l.salarie_id === id));
   assert.ok(!S('mois', { mois: '2026-11' }).lignes.some((l) => l.salarie_id === id));
   assert.ok(!S('accueil').salaries.some((s) => s.id === id));
+});
+
+test('mois : prime brute saisie à la main, hors Odoo ajouté aux brouillons, récap en jours nets', () => {
+  const { g, D } = demarrer();
+  D('creerMois', { mois: '2026-11' });
+  D('reprendreOdoo', { mois: '2026-11' });
+  let l = D('enregistrerDirection', { mois: '2026-11', lignes: [{ salarie_id: '103', ajust_jours: 0, montant_adj: '200', remarque: '' }], remboursements: [] }).lignes.find((x) => x.salarie_id === '103');
+  assert.equal(l.prime_brute, 200, 'la commission ne s\'ajoute plus');
+  D('enregistrerSalarie', { salarie: { nom: 'Personne Auto', actif: 'oui' } });
+  const id = g.table_('Salaries').find((x) => x.nom === 'Personne Auto').id;
+  assert.ok(D('mois', { mois: '2026-11' }).lignes.some((x) => x.salarie_id === id), 'présent sans recalcul manuel');
 });
