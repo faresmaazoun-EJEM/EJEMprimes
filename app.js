@@ -35,8 +35,13 @@
   async function api(action, q = {}) {
     if (!window.API_URL) throw new Error('Adresse du serveur absente : la renseigner dans config.js (voir le guide d\'installation)');
     let r;
-    try { r = await fetch(window.API_URL, { method: 'POST', body: JSON.stringify({ action, jeton, ...q }) }); }
-    catch (e) { throw new Error('Serveur injoignable : vérifiez la connexion Internet puis réessayez'); }
+    // Délai maximum : un appel bloqué chez Google ne doit pas figer l'écran (les PDF peuvent être plus longs).
+    const ctl = new AbortController(), minuteur = setTimeout(() => ctl.abort(), action === 'pdf' ? 150000 : 60000);
+    try { r = await fetch(window.API_URL, { method: 'POST', body: JSON.stringify({ action, jeton, ...q }), signal: ctl.signal }); }
+    catch (e) {
+      throw new Error(e.name === 'AbortError' ? 'Le serveur Google n\'a pas répondu à temps : rechargez la page et réessayez'
+        : 'Serveur injoignable : vérifiez la connexion Internet puis réessayez');
+    } finally { clearTimeout(minuteur); }
     let j;
     try { j = await r.json(); } catch (e) { throw new Error('Réponse illisible du serveur (' + r.status + ')'); }
     if (!j.ok) {
