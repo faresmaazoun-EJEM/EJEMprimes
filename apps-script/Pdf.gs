@@ -137,9 +137,9 @@ function pdfHistorique_(q) {
 
 function pdfPrets_() {
   var p = pretsLister_();
-  var corps = tab_([['Salarié'], ['Date'], ['Montant prêté', 'n'], ['Mensualité', 'n'], ['Remboursé', 'n'], ['Reste dû', 'n'], ['Statut']],
-    p.prets.map(function (x) { return [x.nom, dateFr(x.date), ft(x.montant), ft(x.mensualite), ft(x.rembourse), ft(x.reste), x.statut]; }),
-    ['Total', '', ft(p.totaux.montant), '', ft(p.totaux.rembourse), ft(p.totaux.reste), '']);
+  var corps = tab_([['Salarié'], ['Date'], ['Montant prêté', 'n'], ['Remboursé', 'n'], ['Reste dû', 'n'], ['Statut']],
+    p.prets.map(function (x) { return [x.nom, dateFr(x.date), ft(x.montant), ft(x.rembourse), ft(x.reste), x.statut]; }),
+    ['Total', '', ft(p.totaux.montant), ft(p.totaux.rembourse), ft(p.totaux.reste), '']);
   corps += '<p class="note">Prêts sans intérêts. Montants en TND. Seuls les remboursements des mois validés sont comptés.</p>';
   return { titre: 'État des prêts aux salariés', sous: 'Au ' + dateFr(aujourdhui_()), corps: corps, fichier: dateFr(aujourdhui_()).replace(/\//g, '-') };
 }
@@ -150,9 +150,10 @@ function pdfEcheancier_(q) {
   if (!prets.length) throw new Error('Aucun prêt pour ce salarié');
   var corps = prets.map(function (p) {
     var e = echeancier_({ id: p.id });
-    return '<h2>Prêt du ' + esc_(dateFr(p.date)) + ' : ' + esc_(ft(p.montant)) + ' TND · mensualité ' + esc_(ft(p.mensualite)) + ' TND</h2>' +
-      tab_([['Mois'], ['Proposé', 'n'], ['Retenu', 'n'], ['État'], ['Reste dû après', 'n']], e.lignes.map(function (l) { return [l.libelle, ft(l.propose), ft(l.retenu), l.etat, ft(l.reste)]; }));
+    return '<h2>Prêt du ' + esc_(dateFr(p.date)) + ' : ' + esc_(ft(p.montant)) + ' TND' + (p.motif ? ' · ' + esc_(p.motif) : '') + '</h2>' +
+      tab_([['Mois'], ['Remboursé', 'n'], ['Détail'], ['Reste dû après', 'n']], e.lignes.map(function (l) { return [l.libelle, ft(l.retenu), l.etat, ft(l.reste)]; })) +
+      (e.directs.length ? tab_([['Remboursement direct'], ['Montant', 'n'], ['Motif']], e.directs.map(function (d) { return [dateFr(d.date), ft(d.montant), d.motif]; })) : '');
   }).join('');
   var nom = nomSalarie_(prets[0].salarie_id);
-  return { titre: 'Échéancier de prêt – ' + nom, sous: 'Sans intérêts · montants en TND', corps: corps, fichier: nom };
+  return { titre: 'Suivi de prêt – ' + nom, sous: 'Sans intérêts · montants en TND', corps: corps, fichier: nom };
 }

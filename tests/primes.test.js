@@ -135,7 +135,7 @@ test('prêts : proposition non appliquée par défaut, montant modifiable, reten
   assert.match(D('supprimerPret', { id }).erreur, /validés/);
   const e = D('echeancier', { id }).lignes;
   assert.deepEqual(e.map((x) => [x.mois, x.retenu, x.etat, x.reste]),
-    [['2026-11', 80, 'Retenu', 170], ['2026-12', 100, 'Prévu', 70], ['2027-01', 70, 'Prévu', 0]]);
+    [['2026-11', 80, 'Retenu sur paie', 170], ['2026-12', 100, 'Prévu', 70], ['2027-01', 70, 'Prévu', 0]]);
   D('creerMois', { mois: '2026-12' });
   assert.equal(D('mois', { mois: '2026-12' }).lignes.find((x) => x.salarie_id === '102').remboursements[0].propose, 100);
   D('rouvrirMois', { mois: '2026-11' });
@@ -198,4 +198,39 @@ test('page : le code de la page est valide et n\'appelle que des actions du serv
   const appelees = [...src.matchAll(/api\('([a-zA-Z]+)'/g)].map((m) => m[1]);
   appelees.forEach((a) => assert.ok(a === 'connexion' || a === 'deconnexion' || a in g.actions_(), 'action inconnue côté serveur : ' + a));
   assert.equal(/localStorage/.test(src), false, 'rien n\'est gardé durablement dans le navigateur');
+});
+
+test('prêt sans échéancier : solde rappelé, montant saisi à la main, remboursement direct', () => {
+  const { D } = demarrer();
+  const p = D('enregistrerPret', { pret: { salarie_id: '102', date: '2026-12-06', montant: '2055.526', motif: 'Protocole' } });
+  assert.ok(!p.erreur, p.erreur);
+  const id = p.prets[0].id;
+  assert.match(D('remboursementDirect', { pret_id: id, date: '2026-12-07', montant: '681.54', motif: '' }).erreur, /otif/);
+  assert.match(D('remboursementDirect', { pret_id: id, date: '2026-12-07', montant: '9999', motif: 'x' }).erreur, /dépasse|reste/);
+  assert.equal(D('remboursementDirect', { pret_id: id, date: '2026-12-07', montant: '681.54', motif: 'Facture' }).prets[0].reste, 1373.986);
+  D('creerMois', { mois: '2026-12' });
+  let r = D('mois', { mois: '2026-12' }).lignes.find((x) => x.salarie_id === '102').remboursements[0];
+  assert.deepEqual([r.reste_avant, r.montant, r.applique], [1373.986, 0, false], 'solde rappelé, rien de proposé');
+  r = D('enregistrerDirection', { mois: '2026-12', lignes: [], remboursements: [{ pret_id: id, montant: '200' }] }).lignes.find((x) => x.salarie_id === '102');
+  assert.equal(r.remb_total, 200, 'un montant saisi est retenu sans case à cocher');
+  D('validerMois', { mois: '2026-12' });
+  assert.equal(D('prets').prets[0].reste, 1173.986);
+  const e = D('echeancier', { id });
+  assert.deepEqual(e.lignes.map((x) => [x.mois, x.retenu, x.reste]), [['2026-12', 881.54, 1173.986]]);
+  assert.equal(e.directs.length, 1);
+  D('creerMois', { mois: '2026-11' });
+  assert.equal(D('mois', { mois: '2026-11' }).lignes.find((x) => x.salarie_id === '102').remboursements.length, 0, 'pas de prêt avant sa date');
+});
+
+test('salarié hors Odoo : ajout manuel, pas de doublon, inclus dans le mois', () => {
+  const { g, D } = demarrer();
+  const r = D('enregistrerSalarie', { salarie: { nom: 'Personne Test', poste: 'Entretien', date_embauche: '2025-01-01', actif: 'oui' } });
+  assert.ok(!r.erreur, r.erreur);
+  const s = g.table_('Salaries').find((x) => x.nom === 'Personne Test');
+  assert.match(s.id, /^M/);
+  assert.match(D('enregistrerSalarie', { salarie: { nom: 'Personne Test' } }).erreur, /existe|déjà/);
+  assert.match(D('enregistrerSalarie', { salarie: { id: '102', nom: 'Autre' } }).erreur, /Odoo/);
+  D('creerMois', { mois: '2026-11' });
+  assert.ok(D('mois', { mois: '2026-11' }).lignes.some((l) => l.salarie_id === s.id));
+  assert.equal(D('testerOdoo').erreur, undefined);
 });

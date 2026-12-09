@@ -15,7 +15,7 @@ var ONGLETS = {
   Mois: ['mois', 'statut', 'valide_le', 'valide_par', 'odoo_le'],
   LignesMois: ['mois', 'salarie_id', 'auto', 'evals', 'ajust_jours', 'conges', 'commission', 'montant_adj', 'remarque'],
   Prets: ['id', 'salarie_id', 'date', 'montant', 'mensualite', 'debut', 'motif', 'cree_le'],
-  Remboursements: ['pret_id', 'mois', 'montant', 'applique', 'valide'],
+  Remboursements: ['pret_id', 'mois', 'montant', 'applique', 'valide', 'source', 'date', 'motif'],
   Parametres: ['cle', 'valeur'],
   Journal: ['date', 'profil', 'action', 'detail']
 };
@@ -118,8 +118,9 @@ function actions_() { return {
   enregistrerDirection: ['D', moisDirection_], reprendreOdoo: ['D', moisReprendreOdoo_], validerMois: ['D', moisValider_],
   rouvrirMois: ['D', moisRouvrir_],
   prets: ['D', pretsLister_], enregistrerPret: ['D', pretEnregistrer_], supprimerPret: ['D', pretSupprimer_], echeancier: ['D', echeancier_],
+  remboursementDirect: ['D', remboursementDirect_], supprimerRemboursementDirect: ['D', remboursementDirectSupprimer_],
   types: ['D', typesLister_], enregistrerType: ['D', typeEnregistrer_],
-  salaries: ['D', salariesLister_], apercuImport: ['D', importApercu_], confirmerImport: ['D', importConfirmer_], exclure: ['D', exclure_],
+  salaries: ['D', salariesLister_], enregistrerSalarie: ['D', salarieEnregistrer_], apercuImport: ['D', importApercu_], confirmerImport: ['D', importConfirmer_], exclure: ['D', exclure_],
   changerCode: ['D', changerCode_], testerOdoo: ['D', odooTester_], modifications: ['D', modifications_],
   apercuRepriseOdoo: ['D', repriseApercu_], confirmerRepriseOdoo: ['D', repriseConfirmer_],
   pdf: ['D', pdf_]

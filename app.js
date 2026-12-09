@@ -361,9 +361,8 @@
       }
       if (dir) {
         const t = totaux(l, gm);
-        const rb = (l.remboursements || []).map((r, k) => `<div class="rb"><label class="coche"><input type="checkbox" data-rba="${i}:${k}" ${r.applique ? 'checked' : ''} ${dis} aria-label="Appliquer le remboursement"><span>Appliquer</span></label>
-            <input class="num" data-rbm="${i}:${k}" value="${esc(String(r.montant).replace('.', ','))}" inputmode="decimal" ${dis} aria-label="Montant remboursé">
-            <small class="mut">Proposé ${ft(r.propose)} · reste ${ft(r.reste_avant)}</small></div>`).join('');
+        const rb = (l.remboursements || []).map((r, k) => `<div class="rb"><small class="mut">Solde du prêt <b>${ft(r.reste_avant)}</b></small>
+            <input class="num" data-rbm="${i}:${k}" value="${esc(champ(r.montant))}" placeholder="0" inputmode="decimal" ${dis} aria-label="Montant retenu sur le prêt de ${esc(l.nom)} (solde ${ft(r.reste_avant)} TND)"></div>`).join('');
         c.push(`<td class="n"><input class="num" data-aj="${i}" value="${esc(champ(l.ajust_jours))}" inputmode="decimal" ${dis} aria-label="Ajustement jours ${esc(l.nom)}"></td>`,
           `<td class="n" data-c="jp${i}">${fj(t.jours_prime)}</td>`, `<td class="n ${t.malus ? 'neg' : ''}" data-c="ma${i}">${t.malus ? fj(t.malus) : '<span class="zero">–</span>'}</td>`,
           `<td class="n fort" data-c="ne${i}">${fj(t.net)}</td>`, `<td class="n">${vide(l.conges)}</td>`,
@@ -410,8 +409,7 @@
     $$('[data-aj]').forEach((x) => { x.oninput = () => { d.lignes[+x.dataset.aj].ajust_jours = x.value; marquer(); maj(+x.dataset.aj); }; });
     $$('[data-mt]').forEach((x) => { x.oninput = () => { d.lignes[+x.dataset.mt].montant_adj = x.value; marquer(); maj(+x.dataset.mt); }; });
     $$('[data-rq]').forEach((x) => { x.oninput = () => { d.lignes[+x.dataset.rq].remarque = x.value; marquer(); }; });
-    $$('[data-rba]').forEach((x) => { x.onchange = () => { const [i, k] = x.dataset.rba.split(':'); d.lignes[i].remboursements[k].applique = x.checked; marquer(); maj(+i); }; });
-    $$('[data-rbm]').forEach((x) => { x.oninput = () => { const [i, k] = x.dataset.rbm.split(':'); d.lignes[i].remboursements[k].montant = x.value; marquer(); maj(+i); }; });
+    $$('[data-rbm]').forEach((x) => { x.oninput = () => { const [i, k] = x.dataset.rbm.split(':'); const r = d.lignes[i].remboursements[k]; r.montant = x.value; r.applique = nb(x.value) > 0; marquer(); maj(+i); }; });
     $$('[data-sel]').forEach((x) => { x.onchange = () => { x.checked ? M.sel.add(x.dataset.sel) : M.sel.delete(x.dataset.sel); }; });
     if ($('#tous')) $('#tous').onchange = (e) => { $$('[data-sel]').forEach((x) => { x.checked = e.target.checked; x.onchange(); }); };
     if ($('#det')) $('#det').onchange = (e) => { M.detail = e.target.checked; dessinerMois(liste, d); };
@@ -432,7 +430,7 @@
           if (isNaN(nb(l.ajust_jours))) throw new Error(l.nom + ' : ajustement « ' + l.ajust_jours + ' » invalide');
           if (isNaN(nb(l.montant_adj))) throw new Error(l.nom + ' : montant « ' + l.montant_adj + ' » invalide');
           for (const r of l.remboursements || []) {
-            const v = nb(r.montant);
+            const v = String(r.montant).trim() === '' ? 0 : nb(r.montant);
             if (isNaN(v) || v < 0) throw new Error(l.nom + ' : remboursement « ' + r.montant + ' » invalide');
             if (v > r.reste_avant + 1e-6) throw new Error(l.nom + ' : le remboursement dépasse le reste dû (' + ft(r.reste_avant) + ' TND)');
           }
@@ -443,7 +441,7 @@
         r = await api('enregistrerDirection', {
           mois: d.mois,
           lignes: d.lignes.map((l) => ({ salarie_id: l.salarie_id, ajust_jours: l.ajust_jours, montant_adj: l.montant_adj, remarque: l.remarque || '' })),
-          remboursements: d.lignes.flatMap((l) => (l.remboursements || []).map((x) => ({ pret_id: x.pret_id, montant: x.montant, applique: !!x.applique })))
+          remboursements: d.lignes.flatMap((l) => (l.remboursements || []).map((x) => ({ pret_id: x.pret_id, montant: String(x.montant).trim() === '' ? 0 : x.montant })))
         });
       }
       M.modifie = false;
@@ -457,7 +455,7 @@
     if ($('#calc')) $('#calc').onclick = puis('Calcul du mois…', 'calculerMois', 'Mois recalculé depuis le journal');
     if ($('#odoo')) $('#odoo').onclick = puis('Lecture d\'Odoo…', 'reprendreOdoo', 'Congés et commissions repris d\'Odoo');
     if ($('#val')) $('#val').onclick = (e) => {
-      if (!confirm('Valider ' + d.libelle + ' ? Tout sera verrouillé et les remboursements cochés seront retenus.')) return;
+      if (!confirm('Valider ' + d.libelle + ' ? Tout sera verrouillé et les remboursements de prêt saisis seront retenus.')) return;
       puis('Validation…', 'validerMois', d.libelle + ' validé')(e);
     };
     if ($('#rouv')) $('#rouv').onclick = (e) => {
@@ -525,30 +523,48 @@
 
   ECRANS.prets = async function (vue) {
     const d = await attendre('Chargement…', () => api('prets'));
-    let edit = null;
+    let edit = null, direct = null;
     const dessiner = () => {
+      const fd = direct ? `<div class="carte"><div class="carte-tete"><h2>Remboursement direct · ${esc(direct.pret.nom)}</h2></div><div class="form">
+          <p class="mut petit large">Solde actuel du prêt : <b>${ft(direct.pret.reste)} TND</b>. À utiliser pour un remboursement hors paie (espèces, facture prise en charge…). Il compte tout de suite.</p>
+          <label>Date<input type="date" id="rdd" value="${esc(direct.date)}"></label>
+          <label>Montant (TND)<input id="rdm" class="num" inputmode="decimal" value=""></label>
+          <label class="large">Motif<input id="rdo" placeholder="Obligatoire"></label>
+          <div class="large actions"><button class="btn2" id="ra">Annuler</button><button class="btn" id="rk">Enregistrer</button></div>
+        </div></div>` : '';
       const form = edit ? `<div class="carte"><div class="carte-tete"><h2>${edit.id ? 'Modifier le prêt' : 'Nouveau prêt'}</h2></div><div class="form">
           <label>Salarié<select id="ps" ${edit.id ? 'disabled' : ''}>${optionsSalaries(edit.salarie_id, 'Choisir…')}</select></label>
           <label>Date du prêt<input type="date" id="pd" value="${esc(edit.date)}"></label>
           <label>Montant (TND)<input id="pm" class="num" inputmode="decimal" value="${esc(champ(edit.montant))}"></label>
-          <label>Mensualité proposée (TND)<input id="pe" class="num" inputmode="decimal" value="${esc(champ(edit.mensualite))}"></label>
-          <label>Premier mois de remboursement<input type="month" id="pb" value="${esc(edit.debut)}"></label>
           <label class="large">Motif<input id="po" value="${esc(edit.motif || '')}" placeholder="Facultatif"></label>
-          <p class="mut petit large">Sans intérêts. Chaque mois, la mensualité est proposée dans la fiche du mois ; elle n'est retenue que si vous cochez « Appliquer », et son montant reste modifiable.</p>
+          <p class="mut petit large">Sans intérêts et sans échéancier. Chaque mois, la fiche du mois vous rappelle le solde du prêt et vous saisissez le montant à retenir (rien si vide). Un remboursement hors paie se note avec « Remboursement direct ».</p>
           <div class="large actions"><button class="btn2" id="pa">Annuler</button><button class="btn" id="pk">Enregistrer le prêt</button></div>
         </div></div>` : '';
       cadre('Prêts aux salariés', `${btnPdf('pdfp', 'État des prêts', d.prets.length > 0)}<button class="btn" id="pn">＋ Nouveau prêt</button>`,
-        `${form}
+        `${form}${fd}
         <div class="kpis"><div><small>Prêté</small><b>${ft(d.totaux.montant)}</b></div><div><small>Remboursé</small><b>${ft(d.totaux.rembourse)}</b></div><div><small>Reste dû</small><b>${ft(d.totaux.reste)}</b></div></div>
-        ${d.prets.length ? `<div class="carte flush"><div class="defile"><table class="tab"><thead><tr><th class="fige">Salarié</th><th>Date</th><th class="n">Montant</th><th class="n">Mensualité</th><th class="n">Remboursé</th><th class="n">Reste dû</th><th>Statut</th><th></th></tr></thead>
-          <tbody>${d.prets.map((p, i) => `<tr><td class="fige">${esc(p.nom)}${p.motif ? `<small class="mut bloc">${esc(p.motif)}</small>` : ''}</td><td class="nowrap">${dateFr(p.date)}</td><td class="n">${ft(p.montant)}</td><td class="n">${ft(p.mensualite)}</td>
+        ${d.prets.length ? `<div class="carte flush"><div class="defile"><table class="tab"><thead><tr><th class="fige">Salarié</th><th>Date</th><th class="n">Montant</th><th class="n">Remboursé</th><th class="n">Reste dû</th><th>Statut</th><th></th></tr></thead>
+          <tbody>${d.prets.map((p, i) => `<tr><td class="fige">${esc(p.nom)}${p.motif ? `<small class="mut bloc">${esc(p.motif)}</small>` : ''}</td><td class="nowrap">${dateFr(p.date)}</td><td class="n">${ft(p.montant)}</td>
             <td class="n">${ft(p.rembourse)}</td><td class="n fort">${ft(p.reste)}</td><td><span class="pill ${p.statut === 'Soldé' ? 'ok' : 'info'}">${p.statut}</span></td>
-            <td class="nowrap"><button class="lien" data-ech="${i}">Échéancier</button><button class="lien" data-mod="${i}">Modifier</button>${p.modifiable ? `<button class="lien rouge" data-sup="${i}">Supprimer</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`
+            <td class="nowrap">${p.reste > 0 ? `<button class="lien" data-rd="${i}">Remboursement direct</button>` : ''}<button class="lien" data-ech="${i}">Suivi</button><button class="lien" data-mod="${i}">Modifier</button>${p.modifiable ? `<button class="lien rouge" data-sup="${i}">Supprimer</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`
           : '<div class="vide"><b>Aucun prêt</b><span>Les prêts aux salariés, sans intérêts, se gèrent ici.</span></div>'}`, 'Montants en TND');
-      $('#pn').onclick = () => { edit = { id: '', salarie_id: '', date: base.aujourdhui, montant: '', mensualite: '', debut: moisDuJour(), motif: '' }; dessiner(); };
+      $('#pn').onclick = () => { edit = { id: '', salarie_id: '', date: base.aujourdhui, montant: '', motif: '' }; direct = null; dessiner(); };
       if ($('#pdfp')) $('#pdfp').onclick = run(() => telecharger('prets'));
       $$('[data-ech]').forEach((b) => { b.onclick = () => aller('echeancier', d.prets[+b.dataset.ech]); });
-      $$('[data-mod]').forEach((b) => { b.onclick = () => { edit = { ...d.prets[+b.dataset.mod] }; dessiner(); }; });
+      $$('[data-mod]').forEach((b) => { b.onclick = () => { edit = { ...d.prets[+b.dataset.mod] }; direct = null; dessiner(); }; });
+      $$('[data-rd]').forEach((b) => { b.onclick = () => { direct = { pret: d.prets[+b.dataset.rd], date: base.aujourdhui, montant: '', motif: '' }; edit = null; dessiner(); }; });
+      if (direct) {
+        $('#ra').onclick = () => { direct = null; dessiner(); };
+        $('#rk').onclick = run(async () => {
+          const q = { pret_id: direct.pret.id, date: $('#rdd').value, montant: $('#rdm').value, motif: $('#rdo').value.trim() };
+          const m = nb(q.montant);
+          if (isNaN(m) || m <= 0) throw new Error('Montant invalide');
+          if (m > direct.pret.reste + 1e-6) throw new Error('Le montant dépasse le solde du prêt (' + ft(direct.pret.reste) + ' TND)');
+          if (!q.motif) throw new Error('Indiquez le motif (ex. facture remboursée, espèces…)');
+          Object.assign(d, await attendre('Enregistrement…', () => api('remboursementDirect', q)));
+          direct = null; toast('Remboursement enregistré'); dessiner();
+        });
+      }
       $$('[data-sup]').forEach((b) => {
         b.onclick = run(async () => {
           const p = d.prets[+b.dataset.sup];
@@ -559,12 +575,11 @@
       if (edit) {
         $('#pa').onclick = () => { edit = null; dessiner(); };
         $('#pk').onclick = run(async () => {
-          const p = { id: edit.id, salarie_id: edit.id ? edit.salarie_id : $('#ps').value, date: $('#pd').value, montant: $('#pm').value, mensualite: $('#pe').value, debut: $('#pb').value, motif: $('#po').value };
+          const p = { id: edit.id, salarie_id: edit.id ? edit.salarie_id : $('#ps').value, date: $('#pd').value, montant: $('#pm').value, mensualite: 0, debut: $('#pd').value.slice(0, 7), motif: $('#po').value };
           if (!p.salarie_id) throw new Error('Choisissez un salarié');
-          const m = nb(p.montant), e = nb(p.mensualite);
+          const m = nb(p.montant);
+          if (!p.date) throw new Error('Date du prêt obligatoire');
           if (isNaN(m) || m <= 0) throw new Error('Montant invalide');
-          if (isNaN(e) || e <= 0) throw new Error('Mensualité invalide');
-          if (e > m) throw new Error('La mensualité dépasse le montant');
           Object.assign(d, await attendre('Enregistrement…', () => api('enregistrerPret', { pret: p })));
           edit = null; toast('Prêt enregistré'); dessiner();
         });
@@ -576,11 +591,21 @@
   ECRANS.echeancier = async function (p) {
     courant = 'prets';
     const d = await attendre('Chargement…', () => api('echeancier', { id: p.id }));
-    cadre('Échéancier – ' + (d.pret.nom || ''), `<button class="btn2" id="ret">‹ Prêts</button>${btnPdf('pdfe', 'Ce prêt')}${btnPdf('pdfs', 'Tous les prêts du salarié')}`,
-      `<div class="kpis"><div><small>Prêté le ${dateFr(d.pret.date)}</small><b>${ft(d.pret.montant)}</b></div><div><small>Mensualité proposée</small><b>${ft(d.pret.mensualite)}</b></div></div>
-      <div class="carte flush"><div class="defile"><table class="tab"><thead><tr><th class="fige">Mois</th><th class="n">Proposé</th><th class="n">Retenu</th><th>État</th><th class="n">Reste dû</th></tr></thead>
-      <tbody>${d.lignes.map((l) => `<tr class="${l.etat === 'Prévu' ? 'prevu' : ''}"><td class="fige">${esc(l.libelle)}</td><td class="n">${ft(l.propose)}</td><td class="n">${ft(l.retenu)}</td><td>${esc(l.etat)}</td><td class="n fort">${ft(l.reste)}</td></tr>`).join('')}</tbody></table></div></div>
-      <p class="mut petit">« Prévu » : projection avec la mensualité proposée ; rien n'est retenu tant que la case « Appliquer » n'est pas cochée dans la fiche du mois validée.</p>`, 'Montants en TND');
+    cadre('Suivi du prêt – ' + (d.pret.nom || ''), `<button class="btn2" id="ret">‹ Prêts</button>${btnPdf('pdfe', 'Ce prêt')}${btnPdf('pdfs', 'Tous les prêts du salarié')}`,
+      `<div class="kpis"><div><small>Prêté le ${dateFr(d.pret.date)}</small><b>${ft(d.pret.montant)}</b></div><div><small>Solde</small><b>${ft(d.lignes.length ? d.lignes[d.lignes.length - 1].reste : d.pret.montant)}</b></div></div>
+      <div class="carte flush"><div class="defile"><table class="tab"><thead><tr><th class="fige">Mois</th><th class="n">Remboursé</th><th>Détail</th><th class="n">Reste dû</th></tr></thead>
+      <tbody>${d.lignes.map((l) => `<tr><td class="fige">${esc(l.libelle)}</td><td class="n">${ft(l.retenu)}</td><td>${esc(l.etat)}</td><td class="n fort">${ft(l.reste)}</td></tr>`).join('')}</tbody></table></div></div>
+      ${d.directs.length ? `<div class="carte flush"><div class="defile"><table class="tab"><thead><tr><th class="fige">Remboursement direct</th><th class="n">Montant</th><th>Motif</th><th></th></tr></thead>
+      <tbody>${d.directs.map((x, i) => `<tr><td class="fige">${dateFr(x.date)}</td><td class="n">${ft(x.montant)}</td><td>${esc(x.motif)}</td><td><button class="lien rouge" data-sd="${i}">Supprimer</button></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+      <p class="mut petit">La retenue sur paie ne compte qu'une fois le mois validé. Un remboursement direct compte tout de suite.</p>`, 'Montants en TND');
+    $$('[data-sd]').forEach((b) => {
+      b.onclick = run(async () => {
+        const x = d.directs[+b.dataset.sd];
+        if (!confirm('Supprimer le remboursement direct du ' + dateFr(x.date) + ' (' + ft(x.montant) + ' TND) ?')) return;
+        await attendre('Suppression…', () => api('supprimerRemboursementDirect', { pret_id: p.id, date: x.date, montant: x.montant }));
+        toast('Remboursement supprimé'); aller('echeancier', p);
+      });
+    });
     $('#ret').onclick = () => aller('prets');
     $('#pdfe').onclick = run(() => telecharger('echeancier', { pret_id: p.id }));
     $('#pdfs').onclick = run(() => telecharger('echeancier', { salarie_id: p.salarie_id }));
@@ -629,20 +654,38 @@
       dessiner();
     } else if (P.onglet === 'salaries') {
       const d = await attendre('Chargement…', () => api('salaries'));
-      let apercu = null;
+      let apercu = null, man = null;
       const dessiner = () => {
+        const manuel = man ? `<div class="carte"><div class="carte-tete"><h2>${man.id ? 'Modifier un salarié hors Odoo' : 'Ajouter un salarié hors Odoo'}</h2></div><div class="form">
+          <label>Nom<input id="mn" value="${esc(man.nom || '')}"></label>
+          <label>Poste<input id="mp" value="${esc(man.poste || '')}" placeholder="Facultatif"></label>
+          <label>Date d'embauche<input type="date" id="md" value="${esc(man.date_embauche || '')}"></label>
+          <label class="coche"><input type="checkbox" id="ma" ${man.actif !== 'non' ? 'checked' : ''}><span>Actif</span></label>
+          <p class="mut petit large">Pour une personne qui n'est pas dans Odoo. Ses congés ne viennent pas d'Odoo : vous les notez à la main dans la remarque si besoin.</p>
+          <div class="large actions"><button class="btn2" id="mx">Annuler</button><button class="btn" id="mk">Enregistrer</button></div></div></div>` : '';
         const ap = apercu ? `<div class="carte"><div class="carte-tete"><h2>Import depuis Odoo : aperçu</h2></div>
           ${!apercu.nouveaux.length && !apercu.changes.length ? '<p>Rien de nouveau : la liste est déjà à jour.</p>' : ''}
           ${apercu.nouveaux.length ? `<h3>Nouveaux salariés (${apercu.nouveaux.length})</h3><ul class="liste">${apercu.nouveaux.map((n) => `<li><b>${esc(n.nom)}</b> <span class="mut">${esc(n.departement)} · ${esc(n.poste)} · embauche ${dateFr(n.date_embauche)}${n.exclu === 'oui' ? ' · exclu du récap par défaut' : ''}</span></li>`).join('')}</ul>` : ''}
           ${apercu.changes.length ? `<h3>Mises à jour (${apercu.changes.length})</h3><ul class="liste">${apercu.changes.map((c) => `<li><b>${esc(c.nom)}</b> <span class="mut">${c.champs.map((x) => esc(x.champ) + ' : ' + esc(x.avant || '–') + ' → ' + esc(x.apres || '–')).join(' ; ')}</span></li>`).join('')}</ul>` : ''}
           <p class="mut petit">Le numéro d'employé Odoo sert de clé : pas de doublon possible. Odoo est seulement lu.</p>
           <div class="actions"><button class="btn2" id="ia">Annuler</button>${apercu.nouveaux.length || apercu.changes.length ? '<button class="btn" id="ik">Confirmer l\'import</button>' : ''}</div></div>` : '';
-        ouvrir(`${ap}<div class="carte flush"><div class="defile"><table class="tab"><thead><tr><th class="fige">Salarié</th><th>Département</th><th>Poste</th><th>Embauche</th><th>Odoo</th><th>Récap</th></tr></thead>
-          <tbody>${d.salaries.map((s, i) => `<tr class="${s.actif === 'oui' ? '' : 'eteint'}"><td class="fige">${esc(s.nom)}</td><td>${esc(s.departement)}${s.departement_id === String(d.depot) ? ' <span class="pill neutre">dépôt</span>' : ''}</td><td>${esc(s.poste)}</td><td class="nowrap">${dateFr(s.date_embauche)}</td><td>${s.actif === 'oui' ? 'Actif' : 'Archivé'}</td>
-            <td><button class="lien" data-ex="${i}">${s.exclu === 'oui' ? 'Exclu · réintégrer' : 'Inclus · exclure'}</button></td></tr>`).join('')}</tbody></table></div></div>
+        ouvrir(`${manuel}${ap}<div class="carte flush"><div class="defile"><table class="tab"><thead><tr><th class="fige">Salarié</th><th>Département</th><th>Poste</th><th>Embauche</th><th>Odoo</th><th>Récap</th></tr></thead>
+          <tbody>${d.salaries.map((s, i) => `<tr class="${s.actif === 'oui' ? '' : 'eteint'}"><td class="fige">${esc(s.nom)}</td><td>${esc(s.departement)}${s.departement_id === String(d.depot) ? ' <span class="pill neutre">dépôt</span>' : ''}</td><td>${esc(s.poste)}</td><td class="nowrap">${dateFr(s.date_embauche)}</td><td>${String(s.id).startsWith('M') ? 'Hors Odoo' : ''}${s.actif === 'oui' ? (String(s.id).startsWith('M') ? '' : 'Actif') : (String(s.id).startsWith('M') ? ' · inactif' : 'Archivé')}</td>
+            <td class="nowrap"><span class="pill ${s.exclu === 'oui' ? 'neutre' : 'ok'}">${s.exclu === 'oui' ? 'Exclu' : 'Inclus'}</span> <button class="lien" data-ex="${i}">${s.exclu === 'oui' ? 'Réintégrer' : 'Exclure'}</button>${String(s.id).startsWith('M') ? ` <button class="lien" data-ms="${i}">Modifier</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>
           ${d.salaries.length ? '' : '<div class="vide"><b>Aucun salarié</b><span>Importez la liste depuis Odoo.</span></div>'}`,
-        '<button class="btn" id="imp">Importer depuis Odoo</button>');
-        $('#imp').onclick = run(async () => { apercu = await attendre('Lecture d\'Odoo…', () => api('apercuImport')); dessiner(); });
+        '<button class="btn2" id="man">＋ Salarié hors Odoo</button><button class="btn" id="imp">Importer depuis Odoo</button>');
+        $('#imp').onclick = run(async () => { apercu = await attendre('Lecture d\'Odoo…', () => api('apercuImport')); man = null; dessiner(); });
+        $('#man').onclick = () => { man = { id: '', nom: '', poste: '', date_embauche: '', actif: 'oui' }; apercu = null; dessiner(); };
+        $$('[data-ms]').forEach((b) => { b.onclick = () => { man = { ...d.salaries[+b.dataset.ms] }; apercu = null; dessiner(); }; });
+        if (man) {
+          $('#mx').onclick = () => { man = null; dessiner(); };
+          $('#mk').onclick = run(async () => {
+            const sal = { id: man.id, nom: $('#mn').value.trim(), poste: $('#mp').value.trim(), date_embauche: $('#md').value, actif: $('#ma').checked ? 'oui' : 'non' };
+            if (!sal.nom) throw new Error('Nom obligatoire');
+            Object.assign(d, await attendre('Enregistrement…', () => api('enregistrerSalarie', { salarie: sal })));
+            base = await api('accueil'); man = null; toast(sal.nom + ' enregistré'); dessiner();
+          });
+        }
         if (apercu) {
           $('#ia').onclick = () => { apercu = null; dessiner(); };
           if ($('#ik')) $('#ik').onclick = run(async () => {

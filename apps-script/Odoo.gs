@@ -72,9 +72,11 @@ function odooEmployes_() {
 }
 
 /** Congés payés validés dont la date de DÉBUT est dans le mois (règle tranchée le 08/12/2026). */
+function idsOdoo_(ids) { return ids.filter(function (id) { return /^\d+$/.test(String(id)); }).map(Number); }
 function odooConges_(ids, mois) {
+  ids = idsOdoo_(ids);
   var debut = mois + '-01', fin = moisSuivant(mois) + '-01', r = {};
-  chercher_(ODOO.conges, [['employee_id', 'in', ids.map(Number)], ['state', '=', 'validate'],
+  chercher_(ODOO.conges, [['employee_id', 'in', ids], ['state', '=', 'validate'],
     ['holiday_status_id', '=', Number(params_().type_conges || 1)], ['request_date_from', '>=', debut], ['request_date_from', '<', fin]])
     .forEach(function (l) { var id = String(m2oId_(l.employee_id)); r[id] = r2((r[id] || 0) + num(l.number_of_days)); });
   return r;
@@ -93,7 +95,7 @@ function odooCommissions_(userIds, mois) {
 function odooSoldes_(ids) {
   var r = {};
   try {
-    odooLire_('hr.employee', 'read', { ids: ids.map(Number), fields: champsExistants_('hr.employee', ODOO.solde.champs), context: { active_test: false } })
+    odooLire_('hr.employee', 'read', { ids: idsOdoo_(ids), fields: champsExistants_('hr.employee', ODOO.solde.champs), context: { active_test: false } })
       .forEach(function (e) { r[String(e.id)] = e.allocation_remaining_display; });
   } catch (e) { }
   return r;

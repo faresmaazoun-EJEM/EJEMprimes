@@ -117,11 +117,14 @@ function resteDu(pret, remboursements) { return r3(num(pret.montant) - rembourse
  * Remboursement d'un prêt pour un mois : celui saisi par Fares s'il existe, sinon la proposition (non appliquée).
  * Proposition = mensualité, plafonnée au reste dû avant ce mois ; 0 avant la première mensualité.
  */
+function estDirect(r) { return String(r.source) === 'direct'; }
 function remboursementDuMois(pret, mois, remboursements) {
-  var saisi = remboursements.filter(function (r) { return String(r.pret_id) === String(pret.id) && r.mois === mois; })[0];
+  var saisi = remboursements.filter(function (r) { return String(r.pret_id) === String(pret.id) && r.mois === mois && !estDirect(r); })[0];
+  // Reste dû avant la retenue sur paie du mois : retenues des mois précédents + remboursements directs jusqu'à ce mois inclus.
   var avant = r3(num(pret.montant) - remboursements.filter(function (r) {
-    return String(r.pret_id) === String(pret.id) && String(r.valide) === 'oui' && r.mois < mois;
+    return String(r.pret_id) === String(pret.id) && String(r.valide) === 'oui' && (r.mois < mois || (estDirect(r) && r.mois === mois));
   }).reduce(function (a, r) { return a + num(r.montant); }, 0));
+  // Mensualité 0 = prêt sans échéancier : rien n'est proposé, le montant se saisit à la main.
   var propose = mois < pret.debut || avant <= 0 ? 0 : r3(Math.min(num(pret.mensualite), avant));
   if (saisi) return { pret_id: pret.id, mois: mois, propose: propose, montant: r3(num(saisi.montant)), applique: String(saisi.applique) === 'oui', valide: String(saisi.valide) === 'oui', reste_avant: avant };
   return { pret_id: pret.id, mois: mois, propose: propose, montant: propose, applique: false, valide: false, reste_avant: avant };

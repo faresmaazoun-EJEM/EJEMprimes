@@ -199,7 +199,7 @@ function moisOuvrir_(q) {
       if (!direction) return o;
       o.ajust_jours = num(l.ajust_jours); o.jours_prime = t.jours_prime; o.malus = t.malus; o.net = t.net;
       o.commission = num(l.commission); o.montant_adj = num(l.montant_adj); o.prime_brute = t.prime_brute; o.remarque = l.remarque;
-      o.remboursements = prets.filter(function (p) { return p.salarie_id === l.salarie_id; })
+      o.remboursements = prets.filter(function (p) { return p.salarie_id === l.salarie_id && moisDe(p.date) <= mois; })
         .map(function (p) { var r = remboursementDuMois(p, mois, rbs); r.date_pret = p.date; r.montant_pret = num(p.montant); return r; })
         .filter(function (r) { return r.reste_avant > 0 || r.valide; });
       o.remb_total = r3(o.remboursements.filter(function (r) { return r.applique; }).reduce(function (a, r) { return a + r.montant; }, 0));
@@ -269,8 +269,10 @@ function enregistrerRemboursements_(mois, liste) {
     if (!p) throw new Error('Prêt introuvable');
     var cal = remboursementDuMois(p, mois, rbs), err = controlerRemboursement(r.montant, cal.reste_avant);
     if (err) throw new Error(err);
-    rbs = rbs.filter(function (x) { return !(x.pret_id === p.id && x.mois === mois); });
-    rbs.push({ pret_id: p.id, mois: mois, montant: String(r3(numStrict(r.montant))), applique: r.applique ? 'oui' : 'non', valide: 'non' });
+    rbs = rbs.filter(function (x) { return !(x.pret_id === p.id && x.mois === mois && !estDirect(x)); });
+    // Le montant saisi par la Direction fait foi : retenu dès qu'il est supérieur à 0.
+    var v = r3(numStrict(r.montant) || 0);
+    rbs.push({ pret_id: p.id, mois: mois, montant: String(v), applique: v > 0 ? 'oui' : 'non', valide: 'non', source: 'paie', date: '', motif: '' });
   });
   ecrire_('Remboursements', rbs);
 }
@@ -296,12 +298,12 @@ function moisReprendreOdoo_(q) {
 function moisValider_(q) {
   var mois = exigerMois_(q.mois); exigerBrouillon_(mois);
   var prets = table_('Prets'), rbs = table_('Remboursements');
-  rbs.filter(function (r) { return r.mois === mois && r.applique === 'oui'; }).forEach(function (r) {
+  rbs.filter(function (r) { return r.mois === mois && r.applique === 'oui' && !estDirect(r); }).forEach(function (r) {
     var p = prets.filter(function (x) { return x.id === r.pret_id; })[0];
     var err = controlerRemboursement(r.montant, remboursementDuMois(p, mois, rbs).reste_avant);
     if (err) throw new Error(err);
   });
-  ecrire_('Remboursements', rbs.map(function (r) { if (r.mois === mois) r.valide = r.applique === 'oui' ? 'oui' : 'non'; return r; }));
+  ecrire_('Remboursements', rbs.map(function (r) { if (r.mois === mois && !estDirect(r)) r.valide = r.applique === 'oui' ? 'oui' : 'non'; return r; }));
   ecrire_('Mois', table_('Mois').map(function (m) {
     if (m.mois === mois) { m.statut = 'Validé'; m.valide_le = new Date().toISOString(); m.valide_par = q.profil; }
     return m;
@@ -314,7 +316,7 @@ function moisValider_(q) {
 function moisRouvrir_(q) {
   var mois = exigerMois_(q.mois);
   if (!estValide_(mois)) throw new Error('Ce mois n\'est pas validé');
-  ecrire_('Remboursements', table_('Remboursements').map(function (r) { if (r.mois === mois) r.valide = 'non'; return r; }));
+  ecrire_('Remboursements', table_('Remboursements').map(function (r) { if (r.mois === mois && !estDirect(r)) r.valide = 'non'; return r; }));
   ecrire_('Mois', table_('Mois').map(function (m) { if (m.mois === mois) { m.statut = 'Brouillon'; m.valide_le = ''; m.valide_par = ''; } return m; }));
   journal_(q.profil, 'Mois remis en brouillon', libelleMois(mois));
   return moisOuvrir_(q);
@@ -380,6 +382,8 @@ function pretsLister_() {
     var rem = rembourse(p, rbs), reste = r3(num(p.montant) - rem);
     return { id: p.id, salarie_id: p.salarie_id, nom: (sal[p.salarie_id] || {}).nom || '?', date: p.date, montant: num(p.montant),
       mensualite: num(p.mensualite), debut: p.debut, motif: p.motif, rembourse: rem, reste: reste, statut: reste <= 0 ? 'Soldé' : 'En cours',
+      directs: rbs.filter(function (r) { return r.pret_id === p.id && estDirect(r); }).map(function (r) { return { date: r.date, montant: num(r.montant), motif: r.motif }; })
+        .sort(function (a, b) { return a.date.localeCompare(b.date); }),
       modifiable: !rbs.some(function (r) { return r.pret_id === p.id && r.valide === 'oui'; }) };
   }).sort(function (a, b) { return (a.statut === b.statut ? 0 : a.statut === 'En cours' ? -1 : 1) || b.date.localeCompare(a.date); });
   return {
@@ -392,10 +396,14 @@ function pretsLister_() {
 function pretEnregistrer_(q) {
   var p = q.pret || {}, sal = salariesParId_();
   if (!sal[String(p.salarie_id)]) throw new Error('Choisissez un salarié');
-  exigerDate_(p.date); exigerMois_(p.debut);
-  var montant = numStrict(p.montant), mens = numStrict(p.mensualite);
+  exigerDate_(p.date);
+  // Pas d'échéancier imposé : la Direction saisit chaque mois le montant retenu. Mensualité gardée à 0 par compatibilité.
+  if (!p.debut) p.debut = moisDe(p.date);
+  exigerMois_(p.debut);
+  var montant = numStrict(p.montant), mens = String(p.mensualite || '').trim() === '' ? 0 : numStrict(p.mensualite);
   if (isNaN(montant) || montant <= 0) throw new Error('Montant du prêt invalide');
-  if (isNaN(mens) || mens <= 0) throw new Error('Mensualité invalide');
+  // Mensualité vide ou 0 : prêt sans échéancier (rien n'est proposé chaque mois, remboursement saisi à la main ou en direct).
+  if (isNaN(mens) || mens < 0) throw new Error('Mensualité invalide');
   if (mens > montant) throw new Error('La mensualité dépasse le montant du prêt');
   var tous = table_('Prets'), ancien = p.id ? tous.filter(function (x) { return x.id === p.id; })[0] : null;
   if (ancien) {
@@ -405,7 +413,7 @@ function pretEnregistrer_(q) {
   var o = { id: ancien ? ancien.id : nouvelId_('P'), salarie_id: String(p.salarie_id), date: p.date, montant: String(r3(montant)), mensualite: String(r3(mens)),
     debut: p.debut, motif: String(p.motif || '').trim(), cree_le: ancien ? ancien.cree_le : new Date().toISOString() };
   ecrire_('Prets', tous.filter(function (x) { return x.id !== o.id; }).concat([o]));
-  journal_(q.profil, ancien ? 'Prêt modifié' : 'Prêt créé', sal[o.salarie_id].nom + ' · ' + ft(montant) + ' TND · ' + ft(mens) + ' TND/mois dès ' + libelleMois(o.debut));
+  journal_(q.profil, ancien ? 'Prêt modifié' : 'Prêt créé', sal[o.salarie_id].nom + ' · ' + ft(montant) + ' TND · ' + (mens ? ft(mens) + ' TND/mois dès ' + libelleMois(o.debut) : 'sans échéancier'));
   return pretsLister_();
 }
 
@@ -420,24 +428,58 @@ function pretSupprimer_(q) {
   return pretsLister_();
 }
 
-/** Échéancier d'un prêt : mois passés (retenu ou non) puis prévisions jusqu'au solde. */
+/**
+ * Remboursement direct (hors paie) : facture payée par le salarié, versement en espèces…
+ * Compté tout de suite dans le remboursé ; ne dépend d'aucun mois validé.
+ */
+function remboursementDirect_(q) {
+  var p = table_('Prets').filter(function (x) { return x.id === q.pret_id; })[0];
+  if (!p) throw new Error('Prêt introuvable');
+  exigerDate_(q.date);
+  var v = numStrict(q.montant), rbs = table_('Remboursements'), reste = resteDu(p, rbs);
+  if (isNaN(v) || v <= 0) throw new Error('Montant du remboursement invalide');
+  if (v > reste + 1e-6) throw new Error('Le remboursement dépasse le reste dû (' + ft(reste) + ' TND)');
+  if (!String(q.motif || '').trim()) throw new Error('Indiquez le motif (ex. facture payée par le salarié)');
+  rbs.push({ pret_id: p.id, mois: moisDe(q.date), montant: String(r3(v)), applique: 'oui', valide: 'oui', source: 'direct', date: q.date, motif: String(q.motif).trim() });
+  ecrire_('Remboursements', rbs);
+  journal_(q.profil, 'Remboursement direct', (salariesParId_()[p.salarie_id] || {}).nom + ' · ' + ft(v) + ' TND · ' + dateFr(q.date) + ' · ' + String(q.motif).trim());
+  return pretsLister_();
+}
+function remboursementDirectSupprimer_(q) {
+  var rbs = table_('Remboursements'), i = -1;
+  rbs.forEach(function (r, k) { if (i < 0 && r.pret_id === q.pret_id && estDirect(r) && r.date === q.date && num(r.montant) === num(q.montant)) i = k; });
+  if (i < 0) throw new Error('Remboursement introuvable');
+  var r = rbs.splice(i, 1)[0];
+  ecrire_('Remboursements', rbs);
+  journal_(q.profil, 'Remboursement direct supprimé', ft(r.montant) + ' TND · ' + dateFr(r.date) + ' · ' + r.motif);
+  return pretsLister_();
+}
+
+/** Échéancier d'un prêt : mois passés (retenue sur paie et remboursements directs) puis prévisions jusqu'au solde. */
 function echeancier_(q) {
   var p = table_('Prets').filter(function (x) { return x.id === q.id; })[0];
   if (!p) throw new Error('Prêt introuvable');
-  var rbs = table_('Remboursements'), lignes = [], m = p.debut, reste = num(p.montant), garde = 0;
+  var rbs = table_('Remboursements'), lignes = [], reste = num(p.montant), garde = 0, sansEch = num(p.mensualite) <= 0;
+  var directs = rbs.filter(function (r) { return r.pret_id === p.id && estDirect(r) && r.valide === 'oui'; });
+  var m = [p.debut].concat(directs.map(function (r) { return r.mois; })).sort()[0];
   var dernierSaisi = rbs.filter(function (r) { return r.pret_id === p.id; }).map(function (r) { return r.mois; }).sort().pop() || p.debut;
+  if (dernierSaisi < p.debut) dernierSaisi = p.debut;
   while (garde++ < 120 && (reste > 0.0005 || m <= dernierSaisi)) {
+    if (m > dernierSaisi && (reste <= 0.0005 || sansEch)) break;
     var r = remboursementDuMois(p, m, rbs), etat, retenu;
-    if (r.valide) { etat = 'Retenu'; retenu = r.montant; }
-    else if (estValide_(m)) { etat = 'Non retenu'; retenu = 0; }
-    else if (r.applique) { etat = 'Coché (mois en brouillon)'; retenu = r.montant; }
-    else { etat = 'Prévu'; retenu = r3(Math.min(num(p.mensualite), Math.max(reste, 0))); }
-    if (m > dernierSaisi && reste <= 0.0005) break;
-    reste = r3(reste - retenu);
-    lignes.push({ mois: m, libelle: libelleMois(m), propose: etat === 'Prévu' ? retenu : r.propose, retenu: retenu, etat: etat, reste: Math.max(reste, 0) });
+    if (r.valide) { etat = 'Retenu sur paie'; retenu = r.montant; }
+    else if (estValide_(m)) { etat = 'Rien retenu'; retenu = 0; }
+    else if (r.applique) { etat = 'Saisi (mois en brouillon)'; retenu = r.montant; }
+    else { etat = sansEch ? 'À saisir' : 'Prévu'; retenu = m < p.debut ? 0 : r3(Math.min(num(p.mensualite), Math.max(reste, 0))); }
+    var dir = r3(directs.filter(function (d) { return d.mois === m; }).reduce(function (a, d) { return a + num(d.montant); }, 0));
+    if (dir) etat = retenu ? etat + ' + direct' : 'Remboursement direct';
+    var total = r3(retenu + dir);
+    reste = r3(reste - total);
+    lignes.push({ mois: m, libelle: libelleMois(m), propose: etat === 'Prévu' ? retenu : r.propose, retenu: total, etat: etat, reste: Math.max(reste, 0) });
     m = moisSuivant(m);
   }
-  return { pret: { id: p.id, nom: (salariesParId_()[p.salarie_id] || {}).nom, montant: num(p.montant), mensualite: num(p.mensualite), date: p.date }, lignes: lignes };
+  return { pret: { id: p.id, nom: (salariesParId_()[p.salarie_id] || {}).nom, montant: num(p.montant), mensualite: num(p.mensualite), date: p.date },
+    lignes: lignes, directs: directs.map(function (d) { return { date: d.date, montant: num(d.montant), motif: d.motif }; }) };
 }
 
 /* ---------- Paramètres (Direction) ---------- */
@@ -493,6 +535,27 @@ function importConfirmer_(q) {
   ecrire_('Salaries', locaux);
   journal_(q.profil, 'Import Odoo', a.nouveaux.length + ' nouveau(x), ' + a.changes.length + ' mis à jour');
   return { ajoutes: a.nouveaux.length, maj: a.changes.length };
+}
+
+/**
+ * Salarié ajouté à la main (personne absente d'Odoo, ex. employée de maison) : id « M… ».
+ * L'import Odoo ne le touche jamais ; ses congés ne viennent pas d'Odoo.
+ */
+function salarieEnregistrer_(q) {
+  var s = q.salarie || {}, tous = table_('Salaries');
+  if (!String(s.nom || '').trim()) throw new Error('Nom obligatoire');
+  if (s.date_embauche && !/^\d{4}-\d{2}-\d{2}$/.test(s.date_embauche)) throw new Error('Date d\'embauche invalide');
+  var ancien = s.id ? tous.filter(function (x) { return x.id === s.id; })[0] : null;
+  if (s.id && !ancien) throw new Error('Salarié introuvable');
+  if (ancien && !/^M/.test(ancien.id)) throw new Error('Ce salarié vient d\'Odoo : modifiez-le dans Odoo puis relancez l\'import');
+  var nom = String(s.nom).trim();
+  if (tous.some(function (x) { return x.id !== s.id && x.nom.toLowerCase() === nom.toLowerCase(); })) throw new Error(nom + ' existe déjà');
+  var o = { id: ancien ? ancien.id : nouvelId_('M'), nom: nom, departement_id: '', departement: String(s.departement || 'Hors Odoo').trim(),
+    poste: String(s.poste || '').trim(), date_embauche: s.date_embauche || '', actif: s.actif === false || s.actif === 'non' ? 'non' : 'oui',
+    user_id: '', exclu: ancien ? ancien.exclu : 'non', maj: new Date().toISOString() };
+  ecrire_('Salaries', tous.filter(function (x) { return x.id !== o.id; }).concat([o]));
+  journal_(q.profil, ancien ? 'Salarié hors Odoo modifié' : 'Salarié hors Odoo ajouté', o.nom);
+  return salariesLister_();
 }
 
 function exclure_(q) {
