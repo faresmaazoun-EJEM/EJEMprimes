@@ -30,6 +30,8 @@ function libelleMois(m) { return NOMS_MOIS[+m.slice(5, 7) - 1] + ' ' + m.slice(0
 /** Formats français : 2 décimales pour les jours, 3 pour les TND, signe moins typographique. */
 function fj(x) { return fmtNombre(r2(num(x)), 2); }
 function ft(x) { return fmtNombre(r3(num(x)), 3); }
+/** Montant signé : « + » pour un prêt accordé, « − » pour un remboursement. */
+function fts(x) { var v = r3(num(x)); return v > 0 ? '+' + ft(v) : v < 0 ? '−' + ft(-v) : ft(0); }
 function fmtNombre(x, d) {
   var neg = x < 0, s = Math.abs(x).toFixed(d), p = s.split('.');
   p[0] = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');

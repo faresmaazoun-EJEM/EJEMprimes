@@ -24,6 +24,7 @@
   const r2 = (x) => Math.round(x * 100) / 100, r3 = (x) => Math.round(x * 1000) / 1000;
   const fj = (x) => Number(x || 0).toLocaleString('fr-FR', { maximumFractionDigits: 2 }).replace('-', '−');
   const ft = (x) => Number(x || 0).toLocaleString('fr-FR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }).replace('-', '−');
+  const fts = (x) => { const v = Number(x || 0); return v > 0 ? '+' + ft(v) : ft(v); };
   const champ = (x) => x === '' || x == null || Number(x) === 0 ? '' : String(x).replace('.', ',');
   const vide = (x) => (Number(x) ? fj(x) : '<span class="zero">–</span>');
 
@@ -361,13 +362,13 @@
       }
       if (dir) {
         const t = totaux(l, gm);
-        const rb = (l.remboursements || []).map((r, k) => `<div class="rb"><small class="mut">Solde du prêt <b>${ft(r.reste_avant)}</b></small>
+        const rb = (l.remboursements || []).map((r, k) => `<div class="rb"><small class="mut">Solde du prêt <b>${ft(r.reste_avant)}</b> · retenue −</small>
             <input class="num" data-rbm="${i}:${k}" value="${esc(champ(r.montant))}" placeholder="0" inputmode="decimal" ${dis} aria-label="Montant retenu sur le prêt de ${esc(l.nom)} (solde ${ft(r.reste_avant)} TND)"></div>`).join('');
         c.push(`<td class="n"><input class="num" data-aj="${i}" value="${esc(champ(l.ajust_jours))}" inputmode="decimal" ${dis} aria-label="Ajustement jours ${esc(l.nom)}"></td>`,
           `<td class="n fort" data-c="ne${i}">${fj(t.net)}</td>`, `<td class="n">${vide(l.conges)}</td>`,
           `<td class="n indic">${l.commission ? ft(l.commission) : '<span class="zero">–</span>'}</td>`,
           `<td class="n"><input class="num large" data-mt="${i}" value="${esc(champ(l.montant_adj))}" inputmode="decimal" ${dis} aria-label="Prime brute ${esc(l.nom)}"></td>`,
-          `<td class="rbc">${rb || '<span class="zero">–</span>'}</td>`,
+          `<td class="rbc">${l.pret_accorde ? `<small class="mut">Accordé ce mois <b>${fts(l.pret_accorde)}</b></small>` : ''}${rb || (l.pret_accorde ? '' : '<span class="zero">–</span>')}</td>`,
           `<td><input class="txt" data-rq="${i}" value="${esc(l.remarque || '')}" ${dis} aria-label="Remarque ${esc(l.nom)}"></td>`);
       } else c.push(`<td class="n">${vide(l.conges)}</td>`);
       return `<tr>${c.join('')}</tr>`;
@@ -378,7 +379,7 @@
       cells[dir ? 1 : 0] = '<td class="fige">Total</td>';
       cells[iNet] = `<td class="n fort" data-c="tne">${fj(d.totaux.net)}</td>`;
       cells[iNet + 3] = `<td class="n fort" data-c="tpb">${ft(d.totaux.prime_brute)}</td>`;
-      cells[iNet + 4] = `<td class="n fort" data-c="trb">${ft(d.totaux.remb)}</td>`;
+      cells[iNet + 4] = `<td class="n fort" data-c="trb">${fts(-d.totaux.remb)}</td>`;
       return `<tfoot><tr>${cells.join('')}</tr></tfoot>`;
     })() : '';
     const odoo = d.odoo_le ? 'Congés' + (dir ? ' et commissions' : '') + ' repris d\'Odoo le ' + dateHeure(d.odoo_le) : 'Congés' + (dir ? ' et commissions' : '') + ' pas encore repris d\'Odoo';
@@ -417,7 +418,7 @@
       set('ne' + i, fj(t.net));
       const tt = d.lignes.map((x) => totaux(x, gm));
       set('tne', fj(r2(tt.reduce((a, x) => a + x.net, 0)))); set('tpb', ft(r3(tt.reduce((a, x) => a + x.prime_brute, 0))));
-      set('trb', ft(r3(d.lignes.reduce((a, x) => a + (x.remboursements || []).filter((r) => r.applique).reduce((b, r) => b + (nb(r.montant) || 0), 0), 0))));
+      set('trb', fts(-r3(d.lignes.reduce((a, x) => a + (x.remboursements || []).filter((r) => r.applique).reduce((b, r) => b + (nb(r.montant) || 0), 0), 0))));
     }
     /** Enregistre les saisies de l'écran (évaluations, puis pour la Direction : ajustements, montants, remboursements). */
     async function enregistrer() {
@@ -658,6 +659,8 @@
           <label>Nom<input id="mn" value="${esc(man.nom || '')}"></label>
           <label>Poste<input id="mp" value="${esc(man.poste || '')}" placeholder="Facultatif"></label>
           <label>Date d'embauche<input type="date" id="md" value="${esc(man.date_embauche || '')}"></label>
+          <label>N° sécurité sociale<input id="mc" value="${esc(man.cnss || '')}" placeholder="Facultatif"></label>
+          <label>N° identification<input id="mi" value="${esc(man.cin || '')}" placeholder="Facultatif"></label>
           <label class="coche"><input type="checkbox" id="ma" ${man.actif !== 'non' ? 'checked' : ''}><span>Actif</span></label>
           <p class="mut petit large">Pour une personne qui n'est pas dans Odoo. Elle apparaît seulement sur votre fiche du mois et le récap comptable (montant, remarque), jamais dans le journal ni chez Houda.</p>
           <div class="large actions"><button class="btn2" id="mx">Annuler</button><button class="btn" id="mk">Enregistrer</button></div></div></div>` : '';
@@ -678,7 +681,7 @@
         if (man) {
           $('#mx').onclick = () => { man = null; dessiner(); };
           $('#mk').onclick = run(async () => {
-            const sal = { id: man.id, nom: $('#mn').value.trim(), poste: $('#mp').value.trim(), date_embauche: $('#md').value, actif: $('#ma').checked ? 'oui' : 'non' };
+            const sal = { id: man.id, nom: $('#mn').value.trim(), poste: $('#mp').value.trim(), date_embauche: $('#md').value, cnss: $('#mc').value.trim(), cin: $('#mi').value.trim(), actif: $('#ma').checked ? 'oui' : 'non' };
             if (!sal.nom) throw new Error('Nom obligatoire');
             Object.assign(d, await attendre('Enregistrement…', () => api('enregistrerSalarie', { salarie: sal })));
             base = await api('accueil'); man = null; toast(sal.nom + ' enregistré'); dessiner();

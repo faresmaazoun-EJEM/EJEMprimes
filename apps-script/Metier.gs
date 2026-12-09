@@ -206,6 +206,10 @@ function moisOuvrir_(q) {
         .map(function (p) { var r = remboursementDuMois(p, mois, rbs); r.date_pret = p.date; r.montant_pret = num(p.montant); return r; })
         .filter(function (r) { return r.reste_avant > 0 || r.valide; });
       o.remb_total = r3(o.remboursements.filter(function (r) { return r.applique; }).reduce(function (a, r) { return a + r.montant; }, 0));
+      // Prêt accordé dans le mois (+) et retenue du mois (−) : mouvement de prêt du mois pour le comptable.
+      o.pret_accorde = r3(prets.filter(function (p) { return p.salarie_id === l.salarie_id && moisDe(p.date) === mois; }).reduce(function (a, p) { return a + num(p.montant); }, 0));
+      o.mouvement_pret = r3(o.pret_accorde - o.remb_total);
+      o.cnss = s.cnss || ''; o.cin = s.cin || '';
       return o;
     })
   };
@@ -213,7 +217,8 @@ function moisOuvrir_(q) {
     rep.totaux = {
       net: r2(rep.lignes.reduce(function (a, l) { return a + l.net; }, 0)),
       prime_brute: r3(rep.lignes.reduce(function (a, l) { return a + l.prime_brute; }, 0)),
-      remb: r3(rep.lignes.reduce(function (a, l) { return a + l.remb_total; }, 0))
+      remb: r3(rep.lignes.reduce(function (a, l) { return a + l.remb_total; }, 0)),
+      pret: r3(rep.lignes.reduce(function (a, l) { return a + l.mouvement_pret; }, 0))
     };
   }
   return rep;
@@ -523,7 +528,7 @@ function importApercu_() {
   odooEmployes_().forEach(function (e) {
     var l = locaux[e.id];
     if (!l) { if (e.actif === 'oui') nouveaux.push(Object.assign(e, { exclu: exclus.indexOf(e.id) >= 0 ? 'oui' : 'non' })); return; }
-    var diff = ['nom', 'departement_id', 'departement', 'poste', 'date_embauche', 'actif', 'user_id'].filter(function (k) { return String(l[k]) !== String(e[k]); });
+    var diff = ['nom', 'departement_id', 'departement', 'poste', 'date_embauche', 'actif', 'user_id', 'cnss', 'cin'].filter(function (k) { return String(l[k]) !== String(e[k]); });
     if (diff.length) changes.push({ id: e.id, nom: e.nom, champs: diff.map(function (k) { return { champ: k, avant: l[k], apres: e[k] }; }) });
   });
   return { nouveaux: nouveaux, changes: changes };
@@ -555,7 +560,7 @@ function salarieEnregistrer_(q) {
   if (tous.some(function (x) { return x.id !== s.id && x.nom.toLowerCase() === nom.toLowerCase(); })) throw new Error(nom + ' existe déjà');
   var o = { id: ancien ? ancien.id : nouvelId_('M'), nom: nom, departement_id: '', departement: String(s.departement || 'Hors Odoo').trim(),
     poste: String(s.poste || '').trim(), date_embauche: s.date_embauche || '', actif: s.actif === false || s.actif === 'non' ? 'non' : 'oui',
-    user_id: '', exclu: ancien ? ancien.exclu : 'non', maj: new Date().toISOString() };
+    cnss: String(s.cnss || '').trim(), cin: String(s.cin || '').trim(), user_id: '', exclu: ancien ? ancien.exclu : 'non', maj: new Date().toISOString() };
   ecrire_('Salaries', tous.filter(function (x) { return x.id !== o.id; }).concat([o]));
   journal_(q.profil, ancien ? 'Salarié hors Odoo modifié' : 'Salarié hors Odoo ajouté', o.nom);
   // Ajouté tout de suite aux mois en brouillon : il apparaît au récap sans autre manipulation.

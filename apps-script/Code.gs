@@ -8,7 +8,7 @@
 
 var TZ = 'Africa/Tunis';
 var ONGLETS = {
-  Salaries: ['id', 'nom', 'departement_id', 'departement', 'poste', 'date_embauche', 'actif', 'user_id', 'exclu', 'maj'],
+  Salaries: ['id', 'nom', 'departement_id', 'departement', 'poste', 'date_embauche', 'actif', 'user_id', 'exclu', 'maj', 'cnss', 'cin'],
   Types: ['id', 'nom', 'categorie', 'groupe', 'defaut', 'min', 'max', 'pas', 'aide', 'actif', 'ordre'],
   Evenements: ['id', 'date', 'type_id', 'detail', 'jours_defaut', 'justificatif', 'auteur', 'cree_le', 'maj_le'],
   Lignes: ['id', 'evenement_id', 'salarie_id', 'jours', 'remarque'],

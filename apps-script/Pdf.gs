@@ -64,11 +64,11 @@ function pdfJournal_(q) {
 function pdfRecap_(q) {
   var m = moisOuvrir_({ mois: q.mois, profil: 'Direction' });
   if (!m.existe) throw new Error('Ce mois n\'existe pas encore');
-  var lignes = m.lignes.map(function (l) { return [l.nom, fj(l.net), fj(l.conges), ft(l.prime_brute), ft(l.remb_total), l.remarque]; });
+  var lignes = m.lignes.map(function (l) { return [l.nom, l.cnss, l.cin, fj(l.net), fj(l.conges), ft(l.prime_brute), l.mouvement_pret ? fts(l.mouvement_pret) : '–', l.remarque]; });
   var s = function (k) { return m.lignes.reduce(function (a, l) { return a + num(l[k]); }, 0); };
-  var corps = tab_([['Salarié'], ['Jours de prime', 'n'], ['Congés', 'n'], ['Prime brute TND', 'n'], ['Remb. prêt TND', 'n'], ['Remarque']],
-    lignes, ['Total', fj(s('net')), fj(s('conges')), ft(s('prime_brute')), ft(s('remb_total')), '']);
-  corps += '<p class="note">Jours de prime nets (malus déduits). Remboursement de prêt à retenir sur la paie du mois. Salariés triés par ancienneté.</p>';
+  var corps = tab_([['Salarié'], ['N° sécurité sociale'], ['N° identification'], ['Jours de prime', 'n'], ['Congés', 'n'], ['Prime brute TND', 'n'], ['Prêt TND', 'n'], ['Remarque']],
+    lignes, ['Total', '', '', fj(s('net')), fj(s('conges')), ft(s('prime_brute')), fts(s('mouvement_pret')), '']);
+  corps += '<p class="note">Jours de prime nets (malus déduits). Prêt : + montant accordé dans le mois, − remboursement à retenir sur la paie du mois. Salariés triés par ancienneté.</p>';
   return { titre: 'Récap primes – comptable', sous: m.libelle + ' · ' + m.statut, corps: corps, fichier: m.libelle };
 }
 
@@ -82,7 +82,8 @@ function pdfFiches_(q) {
   var soldes = odooSoldes_(lignes.map(function (l) { return l.salarie_id; })), prets = table_('Prets'), rbs = table_('Remboursements');
   var corps = lignes.map(function (l, i) {
     var s = sal[l.salarie_id] || {}, h = '';
-    h += '<p><b>' + esc_(s.nom) + '</b>' + (s.date_embauche ? ' · embauché(e) le ' + esc_(dateFr(s.date_embauche)) : '') + '</p>';
+    h += '<p><b>' + esc_(s.nom) + '</b>' + (s.date_embauche ? ' · embauché(e) le ' + esc_(dateFr(s.date_embauche)) : '') +
+      (s.cnss ? ' · N° sécurité sociale ' + esc_(s.cnss) : '') + (s.cin ? ' · N° identification ' + esc_(s.cin) : '') + '</p>';
     var det = [];
     evts.forEach(function (e) { e.lignes.forEach(function (x) { if (x.salarie_id === l.salarie_id && num(x.jours)) det.push([dateFr(e.date), (types[e.type_id] || {}).nom, e.detail, fj(x.jours), x.remarque]); }); });
     h += '<h2>1. Primes et malus du mois</h2>' + (det.length ? tab_([['Date'], ['Type'], ['Détail'], ['Jours', 'n'], ['Remarque']], det) : '<p>Aucun événement ce mois-ci.</p>');
@@ -96,9 +97,10 @@ function pdfFiches_(q) {
     var solde = soldes[l.salarie_id];
     if (solde !== undefined && solde !== null && String(solde) !== '' && num(solde)) rec.push(['Solde de congés (au jour d\'impression)', String(solde).replace('.', ',')]);
     if (num(l.prime_brute)) rec.push(['Prime brute (TND)', ft(l.prime_brute)]);
-    if (num(l.remb_total)) {
-      rec.push(['Remboursement de prêt du mois (TND)', ft(l.remb_total)]);
-      var reste = prets.filter(function (p) { return p.salarie_id === l.salarie_id; }).reduce(function (a, p) { return a + remboursementDuMois(p, m.mois, rbs).reste_avant; }, 0) - l.remb_total;
+    if (num(l.pret_accorde)) rec.push(['Prêt accordé ce mois (TND)', fts(l.pret_accorde)]);
+    if (num(l.remb_total)) rec.push(['Remboursement de prêt du mois (TND)', fts(-l.remb_total)]);
+    if (num(l.pret_accorde) || num(l.remb_total)) {
+      var reste = prets.filter(function (p) { return p.salarie_id === l.salarie_id && moisDe(p.date) <= m.mois; }).reduce(function (a, p) { return a + remboursementDuMois(p, m.mois, rbs).reste_avant; }, 0) - l.remb_total;
       rec.push(['Reste dû après ce mois (TND)', ft(Math.max(reste, 0))]);
     }
     if (String(l.remarque || '').trim()) rec.push(['Remarque', l.remarque]);

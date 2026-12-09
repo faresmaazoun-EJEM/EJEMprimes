@@ -7,7 +7,7 @@
 
 var LECTURE_ODOO = ['search_read', 'read', 'search_count', 'fields_get'];
 var ODOO = {
-  employes: { modele: 'hr.employee', champs: ['name', 'department_id', 'job_title', 'active', 'user_id', 'contract_date_start', 'date_start'] },
+  employes: { modele: 'hr.employee', champs: ['name', 'department_id', 'job_title', 'active', 'user_id', 'contract_date_start', 'date_start', 'ssnid', 'identification_id'] },
   conges: { modele: 'hr.leave', champs: ['employee_id', 'number_of_days', 'request_date_from', 'request_date_to'] },
   solde: { modele: 'hr.employee', champs: ['allocation_remaining_display'] },
   commissions: { modele: 'sale.commission.report', champs: ['user_id', 'date_from', 'date_to', 'commission'] },
@@ -66,7 +66,9 @@ function odooEmployes_() {
     return {
       id: String(e.id), nom: e.name || '', departement_id: String(m2oId_(e.department_id)), departement: m2oNom_(e.department_id),
       poste: e.job_title || '', date_embauche: String(e.contract_date_start || e.date_start || '').slice(0, 10),
-      actif: e.active === false ? 'non' : 'oui', user_id: String(m2oId_(e.user_id) || '')
+      actif: e.active === false ? 'non' : 'oui', user_id: String(m2oId_(e.user_id) || ''),
+      // N° de sécurité sociale (ssnid) et N° d'identification (identification_id) : seulement pour les PDF de la Direction.
+      cnss: String(e.ssnid || '').trim(), cin: String(e.identification_id || '').trim()
     };
   });
 }

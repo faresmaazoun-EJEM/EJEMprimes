@@ -9,12 +9,12 @@ const google = require('./google-simule.js');
 const EMPLOYES = [
   { id: 101, name: 'Salarié Alpha', department_id: [5, 'Dépôt'], job_title: 'Magasinier', active: true, user_id: false, date_start: '2019-03-01' },
   { id: 102, name: 'Salarié Bravo', department_id: [5, 'Dépôt'], job_title: 'Cariste', active: true, user_id: false, date_start: '2021-06-01' },
-  { id: 103, name: 'Salarié Charlie', department_id: [7, 'Commercial'], job_title: 'Commercial', active: true, user_id: [9, 'Charlie'], date_start: '2018-01-15' },
+  { id: 103, name: 'Salarié Charlie', department_id: [7, 'Commercial'], job_title: 'Commercial', active: true, user_id: [9, 'Charlie'], date_start: '2018-01-15', ssnid: '99999999-01', identification_id: '00000000' },
   { id: 1, name: 'Gérant', department_id: [2, 'Direction'], job_title: 'Gérant', active: true, user_id: [2, 'Gérant'], date_start: '2010-01-01' }
 ];
 const CHAMPS = (liste) => Object.fromEntries(liste.map((c) => [c, { type: 'char' }]));
 const ODOO = {
-  'hr.employee/fields_get': CHAMPS(['name', 'department_id', 'job_title', 'active', 'user_id', 'date_start', 'allocation_remaining_display']),
+  'hr.employee/fields_get': CHAMPS(['name', 'department_id', 'job_title', 'active', 'user_id', 'date_start', 'allocation_remaining_display', 'ssnid', 'identification_id']),
   'hr.employee/search_read': () => EMPLOYES,
   'hr.employee/search_count': 4,
   'hr.employee/read': (c) => c.ids.map((id) => ({ id, allocation_remaining_display: '12' })),
@@ -254,4 +254,18 @@ test('mois : prime brute saisie à la main, hors Odoo ajouté aux brouillons, r�
   D('enregistrerSalarie', { salarie: { nom: 'Personne Auto', actif: 'oui' } });
   const id = g.table_('Salaries').find((x) => x.nom === 'Personne Auto').id;
   assert.ok(D('mois', { mois: '2026-11' }).lignes.some((x) => x.salarie_id === id), 'présent sans recalcul manuel');
+});
+
+test('récap : numéros Odoo, prêt accordé en +, remboursement en −', () => {
+  const { g, D } = demarrer();
+  assert.equal(g.table_('Salaries').find((x) => x.id === '103').cnss, '99999999-01');
+  D('creerMois', { mois: '2026-11' });
+  const p = D('enregistrerPret', { pret: { salarie_id: '103', date: '2026-11-05', montant: '300' } }).prets[0];
+  D('enregistrerDirection', { mois: '2026-11', lignes: [], remboursements: [{ pret_id: p.id, montant: '50' }] });
+  const l = D('mois', { mois: '2026-11' }).lignes.find((x) => x.salarie_id === '103');
+  assert.deepEqual([l.pret_accorde, l.remb_total, l.mouvement_pret], [300, 50, 250]);
+  const html = (q) => Buffer.from(D('pdf', q).base64, 'base64').toString();
+  const recap = html({ rapport: 'recap', mois: '2026-11' }), fiche = html({ rapport: 'fiches', mois: '2026-11', salarie_ids: ['103'] });
+  assert.ok(recap.includes('99999999-01') && recap.includes('00000000') && recap.includes('+250,000'));
+  assert.ok(fiche.includes('+300,000') && fiche.includes('−50,000') && fiche.includes('99999999-01'));
 });
