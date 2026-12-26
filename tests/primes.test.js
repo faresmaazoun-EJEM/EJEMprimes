@@ -276,3 +276,37 @@ test('fiche salarié : congés du mois toujours affichés, même à 0', () => {
   const fiche = Buffer.from(D('pdf', { rapport: 'fiches', mois: '2026-11', salarie_ids: ['101'] }).base64, 'base64').toString();
   assert.ok(fiche.includes('Congés consommés dans le mois'));
 });
+
+test('mois en brouillon : à jour du journal dès l\'ouverture, sans écrire ni perdre de saisie ; validé : figé', () => {
+  const { g, D, S } = demarrer();
+  const hs = type(g, 'Heure supplémentaire'), inv = type(g, 'Inventaire'), q = { mois: '2026-11' };
+  const fiche = (id, jours) => S('enregistrerEvenement', { evenement: { date: '2026-11-10', type_id: hs, detail: 'Test', lignes: [{ salarie_id: id, jours }] } });
+  const ligne = (r, id) => r.lignes.find((l) => l.salarie_id === id);
+  D('creerMois', q);
+  S('enregistrerEvaluations', { ...q, lignes: [{ salarie_id: '101', evals: { [inv]: '1' } }] });
+  D('enregistrerDirection', { ...q, lignes: [{ salarie_id: '101', ajust_jours: '0', montant_adj: '150', remarque: 'ok' }] });
+  const f = fiche('101', '0,5').id;
+
+  const avant = JSON.stringify(g.table_('LignesMois'));
+  const l = ligne(D('mois', q), '101');
+  assert.deepEqual([l.auto['Heure sup.'], l.evals[inv], l.prime_brute, l.remarque, l.net], [0.5, 1, 150, 'ok', 1.5]);
+  assert.equal(ligne(S('mois', q), '101').auto['Heure sup.'], 0.5, 'profil Saisie aussi');
+  assert.equal(S('croisee', q).lignes.find((x) => x.nom === 'Heure sup.').valeurs.includes(0.5), true, 'vue croisée aussi');
+  assert.equal(JSON.stringify(g.table_('LignesMois')), avant, 'ouvrir n\'écrit rien : pas de conflit avec une saisie en cours');
+
+  // Une fiche supprimée disparaît du mois.
+  S('supprimerEvenement', { id: f });
+  assert.equal(ligne(D('mois', q), '101').auto['Heure sup.'], undefined);
+
+  // Salarié ajouté après la création du mois : ses saisies sont bien gardées.
+  EMPLOYES.push({ id: 105, name: 'Salarié Echo', department_id: [5, 'Dépôt'], job_title: 'Chauffeur', active: true, user_id: false, date_start: '2026-11-01' });
+  D('confirmerImport'); EMPLOYES.pop();
+  assert.ok(ligne(D('mois', q), '105'));
+  assert.equal(ligne(D('enregistrerDirection', { ...q, lignes: [{ salarie_id: '105', ajust_jours: '0', montant_adj: '80', remarque: '' }] }), '105').prime_brute, 80);
+
+  // Validation sans « Calculer le mois » : la dernière fiche est comptée, puis tout est figé.
+  fiche('102', '0,5');
+  assert.equal(ligne(D('validerMois', q), '102').auto['Heure sup.'], 0.5);
+  const t = g.table_('Lignes'); t.forEach((x) => { x.jours = '9'; }); g.ecrire_('Lignes', t);
+  assert.equal(ligne(D('mois', q), '102').auto['Heure sup.'], 0.5, 'un mois validé ne bouge plus');
+});

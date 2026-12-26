@@ -155,23 +155,34 @@ function moisCreer_(q) {
   return moisOuvrir_(q);
 }
 
-/** « Calculer le mois » : recalcule les colonnes du journal sans toucher aux évaluations, ajustements et montants. */
-function moisCalculer_(q) {
-  var mois = exigerMois_(q.mois);
-  if (!moisInfo_(mois)) throw new Error('Créez d\'abord la fiche du mois');
-  exigerBrouillon_(mois);
+/**
+ * Lignes d'un mois en brouillon, à jour du journal, sans toucher aux évaluations, ajustements et montants.
+ * N'écrit rien : ouvrir un mois ne peut donc pas écraser une saisie en cours sur un autre poste.
+ */
+function lignesDuBrouillon_(mois) {
   var auto = autoDuMois(evenementsAvecLignes_(), typesParId_(), mois);
   var ids = salariesDuMois(table_('Salaries'), auto);
-  var lm = table_('LignesMois'), autres = lm.filter(function (l) { return l.mois !== mois; }), ici = {};
-  lm.filter(function (l) { return l.mois === mois; }).forEach(function (l) { ici[l.salarie_id] = l; });
+  var ici = {};
+  table_('LignesMois').filter(function (l) { return l.mois === mois; }).forEach(function (l) { ici[l.salarie_id] = l; });
   // Une ligne déjà saisie (évaluation, montant) reste, même si le salarié a été exclu depuis : Fares la voit et décide.
   Object.keys(ici).forEach(function (id) { if (ids.indexOf(id) < 0 && aDesSaisies_(ici[id])) ids.push(id); });
-  var nouvelles = ids.map(function (id) {
+  return ids.map(function (id) {
     var l = ici[id] || { mois: mois, salarie_id: id, evals: '{}', ajust_jours: '0', conges: '0', commission: '0', montant_adj: '0', remarque: '' };
     l.auto = JSON.stringify(auto[id] || {});
     return l;
   });
-  ecrire_('LignesMois', autres.concat(nouvelles));
+}
+/** Enregistre les jours du journal dans un mois en brouillon : avant chaque saisie et avant la validation, qui les fige. */
+function synchroniserMois_(mois) {
+  if (!moisInfo_(mois)) throw new Error('Créez d\'abord la fiche du mois');
+  exigerBrouillon_(mois);
+  var lignes = lignesDuBrouillon_(mois);
+  ecrire_('LignesMois', table_('LignesMois').filter(function (l) { return l.mois !== mois; }).concat(lignes));
+}
+/** « Calculer le mois » : même calcul qu'à l'ouverture, sans recharger la page. */
+function moisCalculer_(q) {
+  var mois = exigerMois_(q.mois);
+  synchroniserMois_(mois);
   if (!q.silencieux) journal_(q.profil, 'Mois calculé', libelleMois(mois));
   return moisOuvrir_(q);
 }
@@ -190,7 +201,9 @@ function moisOuvrir_(q) {
   var sal = salariesParId_(), gm = groupesMalus_(), direction = q.profil === 'Direction', depot = String(params_().departement_depot || '');
   var evals = typesEvaluation_(false).map(function (t) { return { id: t.id, nom: t.nom, groupe: t.groupe || t.nom, min: t.min, max: t.max, pas: t.pas, categorie: t.categorie }; });
   // Salariés hors Odoo (id « M… ») : seulement sur le récap de la Direction, jamais dans les écrans de saisie.
-  var lignes = table_('LignesMois').filter(function (l) { return l.mois === mois && (direction || !horsOdoo_(l.salarie_id)); }).sort(parAnciennete_(sal));
+  // Brouillon : toujours à jour du journal. Validé : les lignes figées à la validation.
+  var lignes = (info.statut === 'Validé' ? table_('LignesMois').filter(function (l) { return l.mois === mois; }) : lignesDuBrouillon_(mois))
+    .filter(function (l) { return direction || !horsOdoo_(l.salarie_id); }).sort(parAnciennete_(sal));
   var prets = direction ? table_('Prets') : [], rbs = direction ? table_('Remboursements') : [];
   var rep = {
     mois: mois, libelle: libelleMois(mois), existe: true, statut: info.statut, odoo_le: info.odoo_le,
@@ -239,6 +252,7 @@ function moisEvaluations_(q) {
     });
     saisies[String(l.salarie_id)] = ev;
   });
+  synchroniserMois_(mois);
   ecrire_('LignesMois', table_('LignesMois').map(function (l) {
     if (l.mois === mois && saisies[l.salarie_id]) l.evals = JSON.stringify(saisies[l.salarie_id]);
     return l;
@@ -255,6 +269,7 @@ function moisDirection_(q) {
     ['ajust_jours', 'montant_adj'].forEach(function (k) { if (isNaN(numStrict(l[k]))) throw new Error('« ' + l[k] + ' » n\'est pas un nombre'); });
     par[String(l.salarie_id)] = l;
   });
+  synchroniserMois_(mois);
   var avant = table_('LignesMois');
   ecrire_('LignesMois', avant.map(function (l) {
     var s = l.mois === mois && par[l.salarie_id];
@@ -287,7 +302,8 @@ function enregistrerRemboursements_(mois, liste) {
 
 /** Reprend dans Odoo les congés du mois et les commissions (photo figée au moment du clic). */
 function moisReprendreOdoo_(q) {
-  var mois = exigerMois_(q.mois); exigerBrouillon_(mois);
+  var mois = exigerMois_(q.mois);
+  synchroniserMois_(mois);
   var sal = salariesParId_(), lignes = table_('LignesMois'), ici = lignes.filter(function (l) { return l.mois === mois; });
   var ids = ici.map(function (l) { return l.salarie_id; });
   var conges = odooConges_(ids, mois);
@@ -311,6 +327,7 @@ function moisValider_(q) {
     var err = controlerRemboursement(r.montant, remboursementDuMois(p, mois, rbs).reste_avant);
     if (err) throw new Error(err);
   });
+  synchroniserMois_(mois);
   ecrire_('Remboursements', rbs.map(function (r) { if (r.mois === mois && !estDirect(r)) r.valide = r.applique === 'oui' ? 'oui' : 'non'; return r; }));
   ecrire_('Mois', table_('Mois').map(function (m) {
     if (m.mois === mois) { m.statut = 'Validé'; m.valide_le = new Date().toISOString(); m.valide_par = q.profil; }
