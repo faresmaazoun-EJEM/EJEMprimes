@@ -14,7 +14,9 @@
   const NOMS_MOIS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
   const libMois = (m) => m ? NOMS_MOIS[+m.slice(5, 7) - 1] + ' ' + m.slice(0, 4) : '';
   const dateFr = (d) => d ? String(d).slice(0, 10).split('-').reverse().join('/') : '';
-  const dateHeure = (d) => d ? dateFr(d) + ' ' + String(d).slice(11, 16) : '';
+  /** Les dates du serveur en UTC (« …Z ») sont affichées à l'heure de Tunis. */
+  const heureTunis = (d) => /Z$/.test(String(d)) ? new Date(d).toLocaleString('sv-SE', { timeZone: 'Africa/Tunis' }) : String(d ?? '');
+  const dateHeure = (d) => { const t = heureTunis(d); return d ? dateFr(t) + ' ' + t.slice(11, 16) : ''; };
   /** Nombre saisi librement : virgule ou point, signe moins typographique accepté. NaN si ce n'est pas un nombre. */
   const nb = (v) => {
     const s = String(v ?? '').replace(/[\s  ]/g, '').replace(/[−–]/g, '-').replace(',', '.');
@@ -382,7 +384,15 @@
       cells[iNet + 4] = `<td class="n fort" data-c="trb">${fts(-d.totaux.remb)}</td>`;
       return `<tfoot><tr>${cells.join('')}</tr></tfoot>`;
     })() : '';
-    const odoo = d.odoo_le ? 'Congés' + (dir ? ' et commissions' : '') + ' repris d\'Odoo le ' + dateHeure(d.odoo_le) : 'Congés' + (dir ? ' et commissions' : '') + ' pas encore repris d\'Odoo';
+    // Bande de synchronisation : journal (relu à chaque ouverture) et Odoo (repris au clic, à jour s'il date d'aujourd'hui).
+    const quoi = 'Congés' + (dir ? ' et commissions' : '') + ' Odoo';
+    const odooOk = !!d.odoo_le && heureTunis(d.odoo_le).slice(0, 10) === heureTunis(new Date().toISOString()).slice(0, 10);
+    const point = (ok, titre, texte) => `<span class="sync-l"><b>${ok ? '✓' : '⚠'} ${esc(titre)}</b> ${esc(texte)}</span>`;
+    const sync = !brouillon
+      ? `<div class="sync fige-m" role="status"><strong>Mois validé</strong><span class="sync-l">Chiffres figés${d.valide_le ? ' le ' + esc(dateHeure(d.valide_le)) : ''}, plus de synchronisation. Seule la Direction peut le remettre en brouillon.</span></div>`
+      : `<div class="sync ${d.journal_le && odooOk ? 'ok' : 'non'}" role="status"><strong>${d.journal_le && odooOk ? 'Synchronisé' : 'Pas entièrement synchronisé'}</strong>
+        ${point(!!d.journal_le, 'Journal des primes', d.journal_le ? 'à jour le ' + dateHeure(d.journal_le) : 'à reprendre avec « Calculer le mois »')}
+        ${point(odooOk, quoi, (d.odoo_le ? 'repris le ' + dateHeure(d.odoo_le) : 'jamais repris') + (odooOk ? '' : dir ? ', cliquez sur « Reprendre congés et commissions »' : ', à reprendre par la Direction'))}</div>`;
     const actions = [
       brouillon ? '<button class="btn2" id="calc" title="Reprend les jours du journal, sans toucher aux évaluations ni aux montants">↻ Calculer le mois</button>' : '',
       dir && brouillon ? '<button class="btn2" id="odoo">Reprendre congés et commissions</button>' : '',
@@ -393,9 +403,9 @@
     ].join('');
     cadre(d.libelle, actions,
       `${choix}
-      <div class="info-ligne">${pastille(d.statut)}<span class="mut">${esc(odoo)}</span>
+      ${sync}
+      <div class="info-ligne">${pastille(d.statut)}
         <span class="legende"><span class="autre">■</span> hors dépôt (bureau, showroom…)</span></div>
-      ${!brouillon ? '<div class="bandeau">Mois validé : tout est verrouillé. Seule la Direction peut le remettre en brouillon.</div>' : ''}
       ${d.lignes.length ? `<div class="carte flush"><div class="defile"><table class="tab mois ${dir ? 'dir' : ''}">
         <thead><tr>${cols.map((c) => `<th class="${c[0] === 'nom' ? 'fige' : ''} ${c[2] || ''}">${c[1]}</th>`).join('')}</tr></thead>
         <tbody>${lignes}</tbody>${pied}</table></div></div>`
