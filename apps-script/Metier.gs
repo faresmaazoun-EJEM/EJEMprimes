@@ -206,7 +206,8 @@ function moisOuvrir_(q) {
     .filter(function (l) { return direction || !horsOdoo_(l.salarie_id); }).sort(parAnciennete_(sal));
   var prets = direction ? table_('Prets') : [], rbs = direction ? table_('Remboursements') : [];
   var rep = {
-    mois: mois, libelle: libelleMois(mois), existe: true, statut: info.statut, odoo_le: info.odoo_le,
+    mois: mois, libelle: libelleMois(mois), existe: true, statut: info.statut, odoo_le: info.odoo_le, valide_le: info.valide_le,
+    journal_le: info.statut === 'Validé' ? '' : new Date().toISOString(),
     groupes: groupesAuto_(), groupesMalus: gm, evaluations: evals,
     lignes: lignes.map(function (l) {
       var x = { auto: JSON.parse(l.auto || '{}'), evals: JSON.parse(l.evals || '{}'), ajust_jours: l.ajust_jours, commission: l.commission, montant_adj: l.montant_adj };

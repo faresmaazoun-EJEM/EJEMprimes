@@ -286,6 +286,7 @@ test('mois en brouillon : à jour du journal dès l\'ouverture, sans écrire ni 
   S('enregistrerEvaluations', { ...q, lignes: [{ salarie_id: '101', evals: { [inv]: '1' } }] });
   D('enregistrerDirection', { ...q, lignes: [{ salarie_id: '101', ajust_jours: '0', montant_adj: '150', remarque: 'ok' }] });
   const f = fiche('101', '0,5').id;
+  assert.match(D('mois', q).journal_le, /Z$/, 'bande : date de la synchronisation du journal');
 
   const avant = JSON.stringify(g.table_('LignesMois'));
   const l = ligne(D('mois', q), '101');
@@ -308,5 +309,7 @@ test('mois en brouillon : à jour du journal dès l\'ouverture, sans écrire ni 
   fiche('102', '0,5');
   assert.equal(ligne(D('validerMois', q), '102').auto['Heure sup.'], 0.5);
   const t = g.table_('Lignes'); t.forEach((x) => { x.jours = '9'; }); g.ecrire_('Lignes', t);
-  assert.equal(ligne(D('mois', q), '102').auto['Heure sup.'], 0.5, 'un mois validé ne bouge plus');
+  const v = D('mois', q);
+  assert.equal(ligne(v, '102').auto['Heure sup.'], 0.5, 'un mois validé ne bouge plus');
+  assert.deepEqual([v.journal_le, !!v.valide_le], ['', true], 'bande : date de validation, plus de synchronisation');
 });
