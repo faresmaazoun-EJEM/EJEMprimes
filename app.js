@@ -35,18 +35,30 @@
 
   /* ---------- Serveur ---------- */
 
+  // Ces actions créent quelque chose : sans réponse, le même enregistrement refait garde le même numéro, et le serveur ne le compte qu'une fois.
+  const CREENT = ['enregistrerEvenement', 'enregistrerPret', 'remboursementDirect', 'creerMois', 'enregistrerType', 'enregistrerSalarie'];
+  const empreinte = async (t) => crypto.subtle ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('') : t.length + '_' + t.slice(0, 200);
+  const sansReponse = () => { try { return JSON.parse(S.get('sansReponse')) || {}; } catch (e) { return {}; } };
   async function api(action, q = {}) {
+    if (!CREENT.includes(action)) return appeler(action, q);
+    const k = await empreinte(action + JSON.stringify(q)), l = sansReponse(), id = l[k] || (Date.now().toString(36) + '-' + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join(''));
+    const noter = (v) => { const x = sansReponse(); if (v) x[k] = v; else delete x[k]; S.set('sansReponse', JSON.stringify(x)); };
+    noter(id);
+    try { const r = await appeler(action, { ...q, envoi_id: id }); noter(null); return r; }
+    catch (e) { if (!e.sansReponse) noter(null); throw e; }
+  }
+  async function appeler(action, q) {
     if (!window.API_URL) throw new Error('Adresse du serveur absente : la renseigner dans config.js (voir le guide d\'installation)');
     let r;
     // Délai maximum : un appel bloqué chez Google ne doit pas figer l'écran (les PDF peuvent être plus longs).
     const ctl = new AbortController(), minuteur = setTimeout(() => ctl.abort(), action === 'pdf' ? 150000 : 60000);
     try { r = await fetch(window.API_URL, { method: 'POST', body: JSON.stringify({ action, jeton, ...q }), signal: ctl.signal }); }
     catch (e) {
-      throw new Error(e.name === 'AbortError' ? 'Le serveur Google n\'a pas répondu à temps : rechargez la page et réessayez'
-        : 'Serveur injoignable : vérifiez la connexion Internet puis réessayez');
+      const suite = CREENT.includes(action) ? ' Appuyez encore une fois sur le même bouton : rien ne sera compté deux fois.' : '';
+      throw Object.assign(new Error((e.name === 'AbortError' ? 'Le serveur Google n\'a pas répondu à temps.' : 'Serveur injoignable : vérifiez la connexion Internet.') + (suite || ' Réessayez.')), { sansReponse: true });
     } finally { clearTimeout(minuteur); }
     let j;
-    try { j = await r.json(); } catch (e) { throw new Error('Réponse illisible du serveur (' + r.status + ')'); }
+    try { j = await r.json(); } catch (e) { throw Object.assign(new Error('Réponse illisible du serveur (' + r.status + ')'), { sansReponse: true }); }
     if (!j.ok) {
       if (j.erreur === 'SESSION') { quitter('Session expirée : entrez à nouveau votre code.'); throw new Error(''); }
       throw new Error(j.erreur);

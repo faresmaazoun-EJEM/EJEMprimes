@@ -11,12 +11,13 @@ function google(aujourdhui, odoo) {
   const feuille = (nom) => {
     const d = [];
     const f = {
-      d, getName: () => nom,
+      d, max: 1000, ecrits: [], getName: () => nom, insertRowsAfter: (r, n) => { f.max += n; },
       getDataRange: () => ({ getValues: () => d.map((l) => l.slice()) }),
-      getLastRow: () => d.length, getMaxRows: () => 1000, setFrozenRows() {},
+      getLastRow: () => d.length, getMaxRows: () => f.max, setFrozenRows() {},
       getRange: (r, c, nr = 1, nc = 1) => {
+        if (r + nr - 1 > f.max) throw Object.assign(new Error('Les coordonnées de la plage sont en dehors des dimensions de la feuille.'), { name: 'Exception' });
         const g = {
-          setValues: (vals) => { vals.forEach((l, i) => l.forEach((v, j) => { while (d.length < r + i) d.push([]); d[r + i - 1][c + j - 1] = String(v); })); return g; },
+          setValues: (vals) => { if (f.panne) throw Object.assign(new Error('Service Spreadsheets en échec'), { name: 'Exception' }); f.ecrits.push([r, nr]); vals.forEach((l, i) => l.forEach((v, j) => { while (d.length < r + i) d.push([]); d[r + i - 1][c + j - 1] = String(v); })); return g; },
           setNumberFormat: () => g, setFontWeight: () => g,
           clearContent: () => { for (let i = r - 1; i < Math.min(d.length, r - 1 + nr); i++) for (let j = c - 1; j < c - 1 + nc; j++) d[i][j] = ''; return g; }
         };
@@ -31,13 +32,17 @@ function google(aujourdhui, odoo) {
     getSheets: () => Object.values(feuilles), deleteSheet() {}
   };
   const dossier = { getId: () => 'D', createFile: (b) => { const id = 'F' + Object.keys(fichiers).length; fichiers[id] = b; return { getId: () => id }; } };
+  const verrou = { pris: false, flush: 0, prises: 0, avant: null }, mails = [], copies = [];
+  const copie = (n) => ({ nom: n, corbeille: false });
+  Object.assign(dossier, { getFiles: () => { const l = copies.filter((x) => !x.corbeille); let i = 0; return { hasNext: () => i < l.length, next: () => { const x = l[i++]; return { getName: () => x.nom, setTrashed: (t) => { x.corbeille = t; } }; } }; } });
   const pad = (n) => String(n).padStart(2, '0');
   const ctx = {
     console, JSON, Math, Date, String, Number, Object, Array, parseFloat, isNaN, Error, Buffer,
-    SpreadsheetApp: { create: () => ss, openById: () => ss },
+    SpreadsheetApp: { create: () => ss, openById: () => ss, flush: () => { verrou.flush++; } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); }, deleteProperty: (k) => { delete props[k]; } }) },
-    DriveApp: { createFolder: () => dossier, getFolderById: () => dossier },
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    DriveApp: { createFolder: () => dossier, getFolderById: () => dossier, getFileById: () => ({ getOwner: () => ({ getEmail: () => 'proprietaire@exemple.tn' }), makeCopy: (n) => { if (ctx.copieEnPanne) throw new Error('Quota'); copies.push(copie(n)); } }) },
+    MailApp: { sendEmail: (m) => mails.push(m) },
+    LockService: { getScriptLock: () => ({ waitLock() { if (verrou.avant) { const f = verrou.avant; verrou.avant = null; f(); } verrou.pris = true; verrou.prises++; }, releaseLock() { verrou.pris = false; } }) },
     CacheService: { getScriptCache: () => ({ get: (k) => (k in cache ? cache[k] : null), put: (k, v) => { cache[k] = String(v); }, remove: (k) => { delete cache[k]; } }) },
     Utilities: {
       getUuid: () => crypto.randomUUID(), base64Decode: (s) => Buffer.from(s, 'base64'), base64Encode: (b) => Buffer.from(b).toString('base64'),
@@ -63,7 +68,7 @@ function google(aujourdhui, odoo) {
   vm.runInContext(`aujourdhui_ = function () { return '${aujourdhui}'; }; function viderCache_() { CACHE_TABLES_ = {}; }`, ctx);
   // Chaque appel HTTP repart d'une exécution neuve (pas de cache des onglets entre deux requêtes).
   ctx.appel = (q) => { ctx.viderCache_(); return JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(q) } }).t); };
-  Object.assign(ctx, { feuilles, props, cache, fichiers, appelsOdoo });
+  Object.assign(ctx, { feuilles, props, cache, fichiers, appelsOdoo, verrou, mails, copies });
   return ctx;
 }
 

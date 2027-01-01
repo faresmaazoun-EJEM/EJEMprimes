@@ -93,12 +93,13 @@ function configurerOdoo(url, base, cleApi) {
 /* ---------- Point d'entrée ---------- */
 
 function doPost(e) {
-  var r;
+  var r, q = null;
   try {
-    var q = JSON.parse(e.postData.contents);
+    q = JSON.parse(e.postData.contents);
     r = executer_(q);
     r.ok = true;
   } catch (err) {
+    if (technique_(err)) alerte_(String(q && q.action || 'appel').slice(0, 40), err);
     r = { ok: false, erreur: String(err && err.message || err) };
   }
   return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
@@ -127,14 +128,90 @@ function actions_() { return {
 }; }
 
 function executer_(q) {
-  if (q.action === 'connexion') return connexion_(q);
+  if (q.action === 'connexion') return enVerrou_(function () { return connexion_(q); });
   if (q.action === 'deconnexion') { CacheService.getScriptCache().remove('S_' + q.jeton); return {}; }
   var a = actions_()[q.action];
   if (!a) throw new Error('Action inconnue');
   var profil = session_(q.jeton);
   if (a[0] === 'D' && profil !== 'Direction') throw new Error('Accès réservé à la Direction');
   q.profil = profil;
-  return a[1](q) || {};
+  if (LECTURES.indexOf(q.action) >= 0) return a[1](q) || {};
+  // Une écriture à la fois, lecture comprise : deux personnes qui enregistrent ensemble passent l'une après l'autre.
+  return enVerrou_(function () {
+    return unSeulEnvoi_(q, function () { copieDuJour_(); return a[1](q) || {}; });
+  });
+}
+/** Actions qui n'écrivent rien : elles n'attendent pas leur tour. Toute nouvelle action est une écriture tant qu'elle n'est pas ici. */
+var LECTURES = ['accueil', 'journal', 'evenement', 'equipeDepot', 'moisListe', 'mois', 'croisee', 'historique', 'prets', 'echeancier', 'types', 'salaries',
+  'apercuImport', 'testerOdoo', 'modifications', 'apercuRepriseOdoo', 'pdf'];
+
+/* ---------- Une écriture à la fois, jamais deux fois la même ---------- */
+
+/** Le verrou de Google n'est pas compté : un releaseLock() dans une fonction appelée rendrait celui de l'appelant. On compte donc ici. */
+var VERROU_N_ = 0;
+function enVerrou_(faire) {
+  var verrou = LockService.getScriptLock();
+  if (!VERROU_N_) {
+    try { verrou.waitLock(30000); } catch (e) { throw new Error('Une autre personne enregistre en ce moment : réessayez dans une minute'); }
+    CACHE_TABLES_ = {};   // ce qui a été lu avant d'avoir la main peut avoir changé
+  }
+  VERROU_N_++;
+  try { return faire(); }
+  finally { if (!--VERROU_N_) { try { SpreadsheetApp.flush(); } finally { verrou.releaseLock(); } } }
+}
+
+/**
+ * La page qui n'a pas reçu la réponse (réseau, Google trop lent) renvoie le même enregistrement avec le même numéro :
+ * on lui redonne la première réponse, sans rien enregistrer une deuxième fois. Gardé 6 h.
+ */
+function unSeulEnvoi_(q, faire) {
+  if (!/^[\w-]{16,60}$/.test(String(q.envoi_id || ''))) return faire();
+  var c = CacheService.getScriptCache(), k = 'ENVOI_' + q.profil + '_' + q.envoi_id, deja = c.get(k);
+  if (deja === 'fait') throw new Error('Déjà enregistré : rechargez la page pour le voir');
+  if (deja) return JSON.parse(deja);
+  var r = faire();
+  try { c.put(k, JSON.stringify(r), 21600); } catch (e) { c.put(k, 'fait', 21600); }   // réponse trop lourde pour la mémoire de Google
+  return r;
+}
+
+/* ---------- Copie de secours et alertes ---------- */
+
+var COPIE_JOURS = 14, COPIE_MOIS = 12, COPIE_NOM = 'EJEM Primes – copie ';
+/** Avant la première écriture de la journée : copie du registre. Gardées 14 jours, et la première de chaque mois 12 mois. */
+function copieDuJour_() {
+  try {
+    var p = PropertiesService.getScriptProperties(), jour = aujourdhui_();
+    if (p.getProperty('COPIE_LE') === jour) return;
+    var d = p.getProperty('COPIE_DOSSIER');
+    if (!d) { d = DriveApp.createFolder('EJEM Primes – Copies (privé)').getId(); p.setProperty('COPIE_DOSSIER', d); }
+    d = DriveApp.getFolderById(d);
+    DriveApp.getFileById(p.getProperty('SHEET_ID')).makeCopy(COPIE_NOM + jour, d);
+    p.setProperty('COPIE_LE', jour);
+    var noms = [], l = d.getFiles();
+    while (l.hasNext()) { var f = l.next(), n = String(f.getName()); if (/^\d{4}-\d{2}-\d{2}$/.test(n.slice(COPIE_NOM.length)) && n.indexOf(COPIE_NOM) === 0) noms.push({ f: f, j: n.slice(COPIE_NOM.length) }); }
+    copiesAJeter_(noms.map(function (x) { return x.j; }), jour).forEach(function (j) { noms.forEach(function (x) { if (x.j === j) x.f.setTrashed(true); }); });
+  } catch (e) { alerte_('copie du registre', e); }   // une copie ratée n'empêche pas d'enregistrer
+}
+function copiesAJeter_(jours, auj) {
+  var avant = function (n) { return new Date(Date.parse(auj) - n * 86400000).toISOString().slice(0, 10); }, premiers = {};
+  jours.slice().sort().forEach(function (j) { if (!premiers[j.slice(0, 7)]) premiers[j.slice(0, 7)] = j; });
+  return jours.filter(function (j) { return j < avant(premiers[j.slice(0, 7)] === j ? COPIE_MOIS * 31 : COPIE_JOURS); });
+}
+
+/** Panne (programme, Google, Odoo) et non simple message pour la personne (« Montant invalide », code faux…). */
+function technique_(e) { return !!(e && e.name && e.name !== 'Error') || /^Odoo |^Exception|^Service /.test(String(e && e.message || e)); }
+/** Mail au propriétaire du registre, un par heure et par sujet au plus. Aucun montant ni nom dedans. Ne fait jamais échouer l'action. */
+function alerte_(quoi, erreur) {
+  try {
+    var c = CacheService.getScriptCache(), k = 'ALERTE_' + quoi;
+    if (c.get(k)) return;
+    c.put(k, '1', 3600);
+    var t = String(erreur && erreur.message || erreur).slice(0, 300), cle = /^Odoo .*\((401|403)\)/.test(t);
+    MailApp.sendEmail({ to: DriveApp.getFileById(PropertiesService.getScriptProperties().getProperty('SHEET_ID')).getOwner().getEmail(), name: 'EJEM Primes',
+      subject: 'EJEM Primes : ' + quoi,
+      htmlBody: '<p>' + esc_(t) + '</p>' + (cle ? '<p><b>À faire :</b> la clé Odoo de l\'appli est refusée ou expirée. En créer une nouvelle dans Odoo, puis la mettre dans les Propriétés du script (ODOO_CLE).</p>' : '') +
+        '<p style="color:#777">Mail automatique, un seul par heure pour le même sujet.</p>' });
+  } catch (e) { Logger.log('Alerte : ' + e); }
 }
 
 /* ---------- Codes et sessions ---------- */
@@ -154,6 +231,7 @@ function connexion_(q) {
       p.setProperty('ECHECS', '0');
       p.setProperty('BLOQUE_JUSQUA', String(maintenant + BLOCAGE_MIN * 60000));
       journal_('—', 'Accès bloqué', ESSAIS_MAX + ' codes faux');
+      alerte_('accès bloqué après ' + ESSAIS_MAX + ' codes faux', 'Quelqu\'un a tapé ' + ESSAIS_MAX + ' codes faux. L\'appli est bloquée ' + BLOCAGE_MIN + ' minutes, puis se débloque seule. Si ce n\'est ni toi ni la personne qui saisit, change les deux codes dans Paramètres.');
       throw new Error('Trop d\'essais : accès bloqué ' + BLOCAGE_MIN + ' minutes');
     }
     p.setProperty('ECHECS', String(echecs));
@@ -224,30 +302,42 @@ function table_(nom) {
   return r.map(function (o) { return Object.assign({}, o); });
 }
 
-/** Réécrit un onglet entier (les volumes sont petits : ~15 salariés, ~50 événements par mois). */
+/** Agrandit la grille si besoin (un onglet neuf a 1 000 lignes : au-delà, écrire échouerait). */
+function assezDeLignes_(f, n) { var max = f.getMaxRows(); if (n > max) f.insertRowsAfter(max, n - max + 200); }
+
+/**
+ * Met l'onglet dans l'état voulu en n'écrivant que de la première à la dernière ligne qui change, en UNE écriture :
+ * rien n'est effacé d'abord, donc une coupure ne peut pas laisser un onglet vide.
+ */
 function ecrire_(nom, lignes) {
-  var verrou = LockService.getScriptLock();
-  verrou.waitLock(20000);
-  try {
-    var f = feuille_(nom), cols = ONGLETS[nom], n = Math.max(f.getLastRow() - 1, 0);
-    f.getRange(1, 1, 1, cols.length).setValues([cols]);
-    if (n) f.getRange(2, 1, n, cols.length).clearContent();
-    if (lignes.length) {
-      f.getRange(2, 1, lignes.length, cols.length).setNumberFormat('@')
-        .setValues(lignes.map(function (o) { return cols.map(function (k) { return o[k] === undefined || o[k] === null ? '' : String(o[k]); }); }));
+  enVerrou_(function () {
+    var f = feuille_(nom), cols = ONGLETS[nom], texte = function (v) { return v === undefined || v === null ? '' : String(v); };
+    var d = f.getDataRange().getValues(), entete = (d[0] || []).map(String), memes = cols.every(function (k, j) { return entete[j] === k; });
+    var voulu = lignes.map(function (o) { return cols.map(function (k) { return texte(o[k]); }); }), n = Math.max(voulu.length, d.length - 1), debut = -1, fin = -1;
+    for (var i = 0; i < n; i++) {
+      if (!voulu[i]) voulu[i] = cols.map(function () { return ''; });
+      var a = d[i + 1] || [];
+      if (!memes || i >= d.length - 1 || voulu[i].some(function (v, j) { return texte(a[j]) !== v; })) { if (debut < 0) debut = i; fin = i; }
     }
-    CACHE_TABLES_[nom] = lignes.map(function (o) { var c = {}; cols.forEach(function (k) { c[k] = o[k] === undefined || o[k] === null ? '' : String(o[k]); }); return c; });
-  } finally { verrou.releaseLock(); }
+    assezDeLignes_(f, n + 1);
+    if (!memes) f.getRange(1, 1, 1, cols.length).setValues([cols]);
+    if (debut >= 0) f.getRange(debut + 2, 1, fin - debut + 1, cols.length).setNumberFormat('@').setValues(voulu.slice(debut, fin + 1));
+    CACHE_TABLES_[nom] = lignes.map(function (o) { var c = {}; cols.forEach(function (k) { c[k] = texte(o[k]); }); return c; });
+  });
 }
 
 function params_() { var o = {}; table_('Parametres').forEach(function (r) { o[r.cle] = r.valeur; }); return o; }
 function ecrireParams_(p) { ecrire_('Parametres', Object.keys(p).map(function (k) { return { cle: k, valeur: p[k] }; })); }
+/** Une ligne ajoutée à la fin de l'historique des modifications. */
 function journal_(profil, action, detail) {
   try {
-    var j = table_('Journal');
-    j.push({ date: Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'HH:mm:ss"), profil: profil, action: action, detail: detail });
-    ecrire_('Journal', j);
-  } catch (e) { }
+    enVerrou_(function () {
+      var f = feuille_('Journal'), n = f.getLastRow() + 1;
+      assezDeLignes_(f, n);
+      f.getRange(n, 1, 1, 4).setNumberFormat('@').setValues([[Utilities.formatDate(new Date(), TZ, "yyyy-MM-dd'T'HH:mm:ss"), profil, action, detail === undefined || detail === null ? '' : String(detail)]]);
+      delete CACHE_TABLES_.Journal;
+    });
+  } catch (e) { alerte_('historique des modifications', e); }
 }
 function nouvelId_(prefixe) { return prefixe + Utilities.getUuid().replace(/-/g, '').slice(0, 10); }
 function aujourdhui_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
